@@ -412,6 +412,8 @@ export class FoundryCore {
     logger.info('Executing tool', { name, args: redactToolArgs(args) });
 
     try {
+      // The headless page pauses its canvas when idle; resume it for this call.
+      await this.headlessGmSession?.wakeCanvas();
       await this.waitForReconnection(toolDependency(name));
       if (needsBridge(name, args)) {
         await this.waitForModule();

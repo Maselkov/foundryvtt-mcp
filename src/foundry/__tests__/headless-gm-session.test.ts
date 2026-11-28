@@ -8,7 +8,9 @@ import { logger } from '../../utils/logger.js';
 import {
   bridgeConsoleText,
   bridgePageErrorText,
+  CANVAS_IDLE_MS,
   HEADLESS_BROWSER_ARGS,
+  HEADLESS_CLIENT_SETTINGS,
   HEADLESS_VIEWPORT,
   HeadlessGmSession,
 } from '../headless-gm-session.js';
@@ -738,16 +740,24 @@ describe('HeadlessGmSession', () => {
       return { session, page, name, call };
     }
 
+    /** The calls that installed the bridge init script (not the low-power one). */
+    function bridgeInitCalls(page: { addInitScript: Mock }) {
+      return page.addInitScript.mock.calls
+        .map((args, i) => ({ args, order: page.addInitScript.mock.invocationCallOrder[i] }))
+        .filter(({ args }) => String(args[0]?.content).includes('foundryMcpBridge'));
+    }
+
     it('is exposed before the first navigation, through a binding and an init script', async () => {
       const { session, page, name } = await startWithCredentials();
-      expect(page.addInitScript).toHaveBeenCalledTimes(1);
-      const script = String(page.addInitScript.mock.calls[0]?.[0]?.content);
+      const calls = bridgeInitCalls(page);
+      expect(calls).toHaveLength(1);
+      const script = String(calls[0]?.args[0]?.content);
       expect(script).toContain('foundryMcpBridge');
       expect(script).toContain(name);
       expect(page.exposeBinding.mock.invocationCallOrder[0]).toBeLessThan(
         page.goto.mock.invocationCallOrder[0] ?? Number.POSITIVE_INFINITY,
       );
-      expect(page.addInitScript.mock.invocationCallOrder[0]).toBeLessThan(
+      expect(calls[0]?.order).toBeLessThan(
         page.goto.mock.invocationCallOrder[0] ?? Number.POSITIVE_INFINITY,
       );
       await session.stop();
@@ -760,7 +770,7 @@ describe('HeadlessGmSession', () => {
       await vi.advanceTimersByTimeAsync(0);
       expect(page.goto).toHaveBeenCalledTimes(2);
       expect(page.exposeBinding).toHaveBeenCalledTimes(1);
-      expect(page.addInitScript).toHaveBeenCalledTimes(1);
+      expect(bridgeInitCalls(page)).toHaveLength(1);
       await session.stop();
     });
 
@@ -807,7 +817,37 @@ describe('HeadlessGmSession', () => {
       });
       await session.start();
       expect(page.exposeBinding).not.toHaveBeenCalled();
-      expect(page.addInitScript).not.toHaveBeenCalled();
+      expect(bridgeInitCalls(page)).toHaveLength(0);
+      await session.stop();
+    });
+  });
+
+  describe('low-power client settings', () => {
+    it('writes maxFPS 10 and performance mode Low before the first navigation', async () => {
+      const page = fakePage({
+        url: 'http://localhost:30000/join',
+        evaluateResult: true,
+        succeedOnClick: true,
+      });
+      launchMock.mockResolvedValue(fakeBrowser(page));
+      const session = new HeadlessGmSession({
+        foundryUrl: 'http://localhost:30000',
+        username: 'mcp-api',
+        password: 'mcp',
+      });
+      await session.start();
+      const i = page.addInitScript.mock.calls.findIndex((args: unknown[]) =>
+        String((args[0] as { content?: string })?.content).includes('localStorage'),
+      );
+      expect(i).toBeGreaterThanOrEqual(0);
+      const script = String(page.addInitScript.mock.calls[i]?.[0]?.content);
+      const stored = new Map<string, string>();
+      new Function('localStorage', script)({ setItem: (k: string, v: string) => stored.set(k, v) });
+      expect(Object.fromEntries(stored)).toEqual(HEADLESS_CLIENT_SETTINGS);
+      expect(HEADLESS_CLIENT_SETTINGS['core.maxFPS']).toBe('10');
+      expect(page.addInitScript.mock.invocationCallOrder[i]).toBeLessThan(
+        page.goto.mock.invocationCallOrder[0] ?? Number.POSITIVE_INFINITY,
+      );
       await session.stop();
     });
   });
@@ -897,5 +937,65 @@ describe('bridgePageErrorText', () => {
       CORE_SCRIPT,
     );
     expect(bridgePageErrorText(mentionsPath)).toBeNull();
+  });
+
+  describe('canvas idle pause', () => {
+    beforeEach(() => {
+      vi.useFakeTimers();
+      launchMock.mockReset();
+      searchMock.mockReset();
+      searchMock.mockReturnValue({ found: [BRAVE], tried: [BRAVE.path] });
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+    async function loggedIn() {
+      const page = fakePage({
+        url: 'http://localhost:30000/join',
+        evaluateResult: true,
+        succeedOnClick: true,
+      });
+      launchMock.mockResolvedValue(fakeBrowser(page));
+      const session = new HeadlessGmSession({
+        foundryUrl: 'http://localhost:30000',
+        username: 'mcp-api',
+        password: 'mcp',
+      });
+      await session.start();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(session.isActive()).toBe(true);
+      return { session, page };
+    }
+    /** The `running` arguments of the ticker calls (evaluate with a boolean). */
+    const tickerCalls = (page: { evaluate: Mock }) =>
+      page.evaluate.mock.calls.map((c) => c[1]).filter((a) => typeof a === 'boolean');
+
+    it('pauses the canvas after the idle time', async () => {
+      const { session, page } = await loggedIn();
+      expect(tickerCalls(page)).toEqual([]);
+      await vi.advanceTimersByTimeAsync(CANVAS_IDLE_MS);
+      expect(tickerCalls(page)).toEqual([false]);
+      await session.stop();
+    });
+
+    it('resumes on a call and restarts the countdown', async () => {
+      const { session, page } = await loggedIn();
+      await vi.advanceTimersByTimeAsync(CANVAS_IDLE_MS - 1000);
+      await session.wakeCanvas();
+      expect(tickerCalls(page)).toEqual([true]);
+      await vi.advanceTimersByTimeAsync(CANVAS_IDLE_MS - 1000);
+      expect(tickerCalls(page)).toEqual([true]);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(tickerCalls(page)).toEqual([true, false]);
+      await session.stop();
+    });
+
+    it('does nothing once stopped', async () => {
+      const { session, page } = await loggedIn();
+      await session.stop();
+      await session.wakeCanvas();
+      await vi.advanceTimersByTimeAsync(CANVAS_IDLE_MS * 2);
+      expect(tickerCalls(page)).toEqual([]);
+    });
   });
 });

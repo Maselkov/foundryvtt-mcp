@@ -181,6 +181,39 @@ export const HEADLESS_BROWSER_ARGS: readonly string[] = [
  */
 export const HEADLESS_VIEWPORT = { width: 1920, height: 1080 } as const;
 
+/**
+ * FoundryVTT client settings for the headless GM page, as FoundryVTT keeps
+ * them in `localStorage` (client scope, JSON values). Nobody watches this
+ * page, yet its canvas redraws at `core.maxFPS` (default 60) through
+ * software WebGL (SwiftShader): about ten CPU cores, all the time. 10 FPS
+ * (FoundryVTT's minimum) and performance mode Low (0) keep canvas work such
+ * as `capture_scene` and token animations working at a fraction of the cost.
+ */
+export const HEADLESS_CLIENT_SETTINGS: Readonly<Record<string, string>> = {
+  'core.maxFPS': '10',
+  'core.performanceMode': '0',
+};
+
+/**
+ * Writes {@link HEADLESS_CLIENT_SETTINGS} before any page script runs, on
+ * every navigation, so FoundryVTT reads them when its canvas starts.
+ */
+const LOW_POWER_INIT_SCRIPT = `(() => {
+  try {
+    const settings = ${JSON.stringify(HEADLESS_CLIENT_SETTINGS)};
+    for (const [key, value] of Object.entries(settings)) localStorage.setItem(key, value);
+  } catch {}
+})();`;
+
+/**
+ * How long the headless page keeps rendering its canvas after the last tool
+ * call. Rendering (software WebGL) is what costs CPU; documents, hooks and
+ * the companion module keep working while it is paused, and placeables
+ * catch up the moment it resumes. A minute leaves token animations started
+ * by a call time to finish.
+ */
+export const CANVAS_IDLE_MS = 60_000;
+
 /** Where the companion module's scripts are served from. */
 const BRIDGE_SCRIPT_PATH = '/modules/foundryvtt-mcp-bridge/';
 /** The prefixes the companion module puts on its console lines. */
@@ -411,6 +444,7 @@ export class HeadlessGmSession {
   private bridgeDownTicks = 0;
   private stopped = false;
   private browserChoice: BrowserChoice | null = null;
+  private canvasIdleTimer: NodeJS.Timeout | null = null;
 
   constructor(options: HeadlessGmSessionOptions) {
     this.options = options;
@@ -438,6 +472,7 @@ export class HeadlessGmSession {
     } else {
       this.page = await this.browser.newPage({ viewport: HEADLESS_VIEWPORT });
     }
+    await this.page.addInitScript({ content: LOW_POWER_INIT_SCRIPT });
     // The companion module reports bridge failures only in the browser console.
     this.page.on('console', (message) => {
       void this.logBridgeConsole(message);
@@ -510,6 +545,8 @@ export class HeadlessGmSession {
     this.retryTimer = null;
     clearInterval(this.watchdogTimer ?? undefined);
     this.watchdogTimer = null;
+    clearTimeout(this.canvasIdleTimer ?? undefined);
+    this.canvasIdleTimer = null;
     this.unsubscribeSession?.();
     this.unsubscribeSession = null;
     this.active = false;
@@ -751,6 +788,7 @@ export class HeadlessGmSession {
     this.active = true;
     this.activeSince = Date.now();
     this.sharedState = 'logged-in';
+    this.armCanvasIdle();
     this.lastError = null;
     this.retryDelayMs = BASE_RETRY_MS;
     this.loadRetrying = false;
@@ -839,6 +877,51 @@ export class HeadlessGmSession {
       },
     );
     await page.addInitScript({ content: BRIDGE_INIT_SCRIPT });
+  }
+
+  /**
+   * Resumes the page's canvas rendering if it was paused, and pauses it again
+   * {@link CANVAS_IDLE_MS} after the last call. The connector calls this
+   * before every tool call. Never throws: a page that is loading or gone
+   * simply has nothing to resume.
+   */
+  async wakeCanvas(): Promise<void> {
+    if (!this.page || !this.active) {
+      return;
+    }
+    this.armCanvasIdle();
+    await this.setCanvasTicker(true);
+  }
+
+  /** (Re)starts the countdown to pausing the canvas. */
+  private armCanvasIdle(): void {
+    clearTimeout(this.canvasIdleTimer ?? undefined);
+    this.canvasIdleTimer = setTimeout(() => {
+      this.canvasIdleTimer = null;
+      void this.setCanvasTicker(false);
+    }, CANVAS_IDLE_MS);
+    this.canvasIdleTimer.unref?.();
+  }
+
+  /** Starts or stops the PIXI ticker that renders FoundryVTT's canvas. */
+  private async setCanvasTicker(running: boolean): Promise<void> {
+    await this.page
+      ?.evaluate((run) => {
+        const ticker = (
+          globalThis as {
+            canvas?: { app?: { ticker?: { started: boolean; start(): void; stop(): void } } };
+          }
+        ).canvas?.app?.ticker;
+        if (!ticker || ticker.started === run) {
+          return;
+        }
+        if (run) {
+          ticker.start();
+        } else {
+          ticker.stop();
+        }
+      }, running)
+      .catch(() => undefined);
   }
 
   /** The browser this session launched; `null` until {@link start} launches one. */
@@ -933,6 +1016,7 @@ export class HeadlessGmSession {
 
       this.active = true;
       this.activeSince = Date.now();
+      this.armCanvasIdle();
       this.lastError = null;
       this.retryDelayMs = BASE_RETRY_MS;
       logger.info(`Headless GM session logged in as ${this.options.username}`);
