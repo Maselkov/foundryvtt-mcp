@@ -259,6 +259,58 @@ describe('authenticateFoundry — session cookie on the Socket.IO handshake (lau
   });
 });
 
+describe('authenticateFoundry — session renewed by POST /join (FoundryVTT 14.371)', () => {
+  /**
+   * FoundryVTT 14.371 answers a successful join with a new `session` cookie
+   * (and a `device-<userId>` cookie) and forgets the pre-join session. A socket
+   * opened with the old one is anonymous and never gets world data.
+   */
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockJoinCookieResponse();
+  });
+
+  afterEach(() => {
+    vi.resetAllMocks();
+  });
+
+  it('returns the session the join sets', async () => {
+    mockAxios.post = vi.fn().mockResolvedValue({
+      status: 200,
+      headers: {
+        'set-cookie': [
+          'session=renewed-session; Path=/; HttpOnly',
+          'device-abc123DEF456ghij=device-token; Path=/; HttpOnly',
+        ],
+      },
+      data: { status: 'success', redirect: '/game' },
+    });
+
+    await expect(
+      authenticateFoundry('http://localhost:30000', 'abc123DEF456ghij', 'pw'),
+    ).resolves.toEqual({
+      session: 'renewed-session',
+      userId: 'abc123DEF456ghij',
+    });
+  });
+
+  it('keeps the pre-join session when the join sets none (FoundryVTT 14.370 and earlier)', async () => {
+    mockAxios.post = vi.fn().mockResolvedValue({
+      status: 200,
+      headers: { 'set-cookie': ['device-abc123DEF456ghij=device-token; Path=/'] },
+      data: { status: 'success' },
+    });
+
+    await expect(
+      authenticateFoundry('http://localhost:30000', 'abc123DEF456ghij', 'pw'),
+    ).resolves.toEqual({
+      session: 'test-session-cookie',
+      userId: 'abc123DEF456ghij',
+    });
+  });
+});
+
 describe('authenticateFoundry — POST /join compatibility with FoundryVTT v14', () => {
   /**
    * FoundryVTT v14 answers a POST /join without an Origin header with HTTP 400,

@@ -307,6 +307,33 @@ export async function authenticateFoundry(
     throw new Error(`FoundryVTT authentication failed (HTTP ${joinRes.status}): ${msg}`);
   }
 
-  logger.info('FoundryVTT authentication successful', { userId });
-  return { session, userId };
+  // FoundryVTT 14.371 and later issue a new session cookie when a join succeeds
+  // and forget the pre-join one: a socket opened with the old cookie is
+  // anonymous (its 'session' event carries null) and never gets world data.
+  const joinedSession = sessionFromSetCookie(
+    (joinRes.headers as Record<string, unknown> | undefined)?.['set-cookie'],
+  );
+  const activeSession = joinedSession ?? session;
+
+  logger.info('FoundryVTT authentication successful', {
+    userId,
+    sessionRenewed: activeSession !== session,
+  });
+  return { session: activeSession, userId };
+}
+
+/** The `session` cookie's value in a Set-Cookie header, if it sets one. */
+function sessionFromSetCookie(setCookie: unknown): string | undefined {
+  const lines = Array.isArray(setCookie)
+    ? setCookie
+    : typeof setCookie === 'string'
+      ? [setCookie]
+      : [];
+  for (const line of lines) {
+    const match = typeof line === 'string' ? line.match(/^\s*session=([^;]+)/) : null;
+    if (match?.[1]) {
+      return match[1];
+    }
+  }
+  return undefined;
 }
