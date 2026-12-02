@@ -68,7 +68,7 @@ describe('Token mutation handlers', () => {
       expect(result.content[0].text).toContain('Token Moved');
       expect(result.content[0].text).toContain('Goblin');
       expect(result.content[0].text).toContain('(100, 200)');
-      expect(client.moveToken).toHaveBeenCalledWith(SCENE_ID, TOKEN_ID, 100, 200);
+      expect(client.moveToken).toHaveBeenCalledWith(SCENE_ID, TOKEN_ID, 100, 200, {});
     });
 
     it('raises McpError when the token is not found', async () => {

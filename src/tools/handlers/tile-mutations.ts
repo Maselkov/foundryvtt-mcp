@@ -16,6 +16,8 @@ import { withToolError } from './utils.js';
 export async function handleCreateTile(
   args: {
     sceneId: string;
+    /** Level ids or names (FoundryVTT v14); omitted or empty = every level. */
+    levels?: string[];
     src: string;
     x?: number;
     y?: number;

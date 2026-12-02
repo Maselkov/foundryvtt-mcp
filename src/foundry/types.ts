@@ -163,6 +163,19 @@ export interface FoundryItem {
  * };
  * ```
  */
+/** A FoundryVTT v14 Level: one floor of a scene, as stored in the scene's source. */
+export interface FoundryLevel {
+  _id: string;
+  name: string;
+  /** `null` stands for -Infinity (bottom) or +Infinity (top). */
+  elevation?: { bottom?: number | null; top?: number | null };
+  background?: { src?: string | null; color?: string; tint?: string };
+  foreground?: { src?: string | null; tint?: string };
+  /** Other levels drawn while this one is viewed. */
+  visibility?: { levels?: string[] };
+  sort?: number;
+}
+
 export interface FoundryScene {
   _id: string;
   name: string;
@@ -922,6 +935,9 @@ export interface WorldScene {
   templates?: Array<Record<string, unknown>>;
   /** Scene Region documents (FoundryVTT v12+). */
   regions?: Array<Record<string, unknown>>;
+  /** Scene Level documents (FoundryVTT v14+). */
+  levels?: FoundryLevel[];
+  initialLevel?: string | null;
   /** Darkness and global light since v12 (see scene-lighting.ts). */
   environment?: Record<string, unknown>;
   /** Before v12: migrated to `environment` by FoundryVTT. */

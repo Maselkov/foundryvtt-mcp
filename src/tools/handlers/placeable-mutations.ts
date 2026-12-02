@@ -16,6 +16,8 @@ import { withToolError } from './utils.js';
 export async function handleCreateLight(
   args: {
     sceneId?: string;
+    /** Level ids or names (FoundryVTT v14); omitted or empty = every level. */
+    levels?: string[];
     x?: number;
     y?: number;
     gridCol?: number;
@@ -125,6 +127,8 @@ export async function handleCreateSound(
   args: {
     path: string;
     sceneId?: string;
+    /** Level ids or names (FoundryVTT v14); omitted or empty = every level. */
+    levels?: string[];
     x?: number;
     y?: number;
     gridCol?: number;
@@ -194,6 +198,8 @@ export async function handleDeleteSound(
 export async function handleCreateNote(
   args: {
     sceneId?: string;
+    /** Level ids or names (FoundryVTT v14); omitted or empty = every level. */
+    levels?: string[];
     entryId?: string;
     pageId?: string;
     x?: number;
@@ -261,6 +267,8 @@ export async function handleCreateDrawing(
     x: number;
     y: number;
     sceneId?: string;
+    /** Level ids or names (FoundryVTT v14); omitted or empty = every level. */
+    levels?: string[];
     width?: number;
     height?: number;
     radius?: number;
@@ -412,6 +420,8 @@ export async function handleCreateRegion(
   args: {
     name: string;
     sceneId?: string;
+    /** Level ids or names (FoundryVTT v14); omitted or empty = every level. */
+    levels?: string[];
     color?: string;
     visibility?: number;
     elevation?: { bottom?: number; top?: number };

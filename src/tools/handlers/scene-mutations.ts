@@ -6,7 +6,8 @@
  */
 
 import { ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js';
-import type { FoundryClient } from '../../foundry/client.js';
+import type { FoundryClient, LevelInput } from '../../foundry/client.js';
+import { levelLines } from './levels.js';
 import { resolveSceneId } from './scenes.js';
 import { deletionNote, withToolError } from './utils.js';
 
@@ -26,6 +27,8 @@ export async function handleCreateScene(
     padding?: number;
     backgroundColor?: string;
     activate?: boolean;
+    levels?: LevelInput[];
+    initialLevel?: string;
   },
   foundryClient: FoundryClient,
 ) {
@@ -39,6 +42,17 @@ export async function handleCreateScene(
   }
 
   return withToolError('create scene', async () => {
+    /** The new scene's levels, when it was given several. */
+    const createdLevels = (id: string | undefined) => {
+      if (!id || !options.levels?.length) {
+        return '';
+      }
+      try {
+        return `\n**Levels:**\n${levelLines(foundryClient.listLevels(id)).join('\n')}`;
+      } catch {
+        return '';
+      }
+    };
     const scene = (await foundryClient.createScene(name, backgroundSrc, options)) as {
       _id?: string;
       width?: number;
@@ -49,7 +63,7 @@ export async function handleCreateScene(
       content: [
         {
           type: 'text',
-          text: `🗺️ **Scene Created**\n**Name:** ${name}\n**ID:** ${scene._id}\n**Dimensions:** ${scene.width} x ${scene.height} pixels\n**Grid:** ${scene.grid?.size}px${options.activate ? '\n**Activated:** Yes' : ''}`,
+          text: `🗺️ **Scene Created**\n**Name:** ${name}\n**ID:** ${scene._id}\n**Dimensions:** ${scene.width} x ${scene.height} pixels\n**Grid:** ${scene.grid?.size}px${options.activate ? '\n**Activated:** Yes' : ''}${createdLevels(scene._id)}`,
         },
       ],
     };

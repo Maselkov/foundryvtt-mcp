@@ -66,6 +66,8 @@ export async function handleSetDoorState(
 export async function handleCreateWall(
   args: {
     sceneId: string;
+    /** Level ids or names (FoundryVTT v14); omitted or empty = every level. */
+    levels?: string[];
     x1?: number;
     y1?: number;
     x2?: number;

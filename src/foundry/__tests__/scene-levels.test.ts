@@ -1,0 +1,392 @@
+/**
+ * @fileoverview Tests for FoundryVTT v14 scene levels: listing, resolving
+ * level references, level CRUD, multi-level create_scene, and the level
+ * options on placeables and tokens. Mock-socket harness from
+ * wall-mutations.test.ts.
+ */
+
+import type { Mock } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+/** Shape of the mock Socket.IO client built by {@link buildMockSocket}. */
+interface MockSocket {
+  connected: boolean;
+  on: Mock;
+  once: Mock;
+  off: Mock;
+  emit: Mock;
+  disconnect: Mock;
+}
+
+vi.mock('axios');
+vi.mock('socket.io-client');
+vi.mock('../auth.js', () => ({
+  authenticateFoundry: vi
+    .fn()
+    .mockResolvedValue({ session: 'test-session', userId: 'test-user-id' }),
+  sessionSocketOptions: (session: string) => ({
+    transports: ['websocket'],
+    query: { session },
+    extraHeaders: { Cookie: `session=${session}` },
+  }),
+}));
+vi.mock('../../utils/logger.js', () => ({
+  logger: {
+    debug: vi.fn(),
+    info: vi.fn(),
+    warn: vi.fn(),
+    error: vi.fn(),
+  },
+}));
+vi.mock('../../config/index.js', () => ({
+  config: { logLevel: 'info' },
+}));
+
+const { FoundryClient } = await import('../client.js');
+
+const SCENE_ID = 'sceneAAAAAAAAAAA';
+const GROUND = 'defaultLevel0000';
+const UPPER = 'levelUpperAAAAAA';
+const ACTOR_ID = 'actorAAAAAAAAAAA';
+
+/** A v14 world: one scene with two levels (listed upper first) and a token on the ground. */
+function baseWorldData(release: Record<string, unknown> = { generation: 14, build: 371 }) {
+  return {
+    userId: 'test-user-id',
+    world: { id: 'w', title: 'Test World' },
+    system: { id: 'lancer', version: '3.0.0' },
+    release,
+    actors: [{ _id: ACTOR_ID, name: 'Witch', type: 'npc', prototypeToken: { name: 'Witch' } }],
+    scenes: [
+      {
+        _id: SCENE_ID,
+        name: 'Tower',
+        active: true,
+        navigation: true,
+        width: 1000,
+        height: 1000,
+        padding: 0,
+        grid: { type: 1, size: 100, distance: 5, units: 'm' },
+        initialLevel: GROUND,
+        levels: [
+          {
+            _id: UPPER,
+            name: 'Upper',
+            elevation: { bottom: 20, top: 40 },
+            visibility: { levels: [GROUND] },
+            sort: 0,
+          },
+          {
+            _id: GROUND,
+            name: 'Ground',
+            elevation: { bottom: 0, top: 20 },
+            background: { src: 'maps/ground.webp', color: '#999999' },
+            visibility: { levels: [] },
+            sort: 0,
+          },
+        ],
+        walls: [{ _id: 'wallAAAAAAAAAAAA', c: [0, 0, 100, 0], levels: [UPPER] }],
+        tiles: [],
+        tokens: [{ _id: 'tokenAAAAAAAAAAA', name: 'Witch', level: GROUND, x: 0, y: 0 }],
+      },
+    ],
+    items: [],
+    journal: [],
+    messages: [],
+    combats: [],
+    users: [],
+    activeUsers: [],
+    settings: [],
+    macros: [],
+    playlists: [],
+    tables: [],
+    folders: [],
+  };
+}
+
+/** Mock socket supporting the 'world' handshake ack and 'modifyDocument' acks. */
+function buildMockSocket(worldData: Record<string, unknown>): {
+  socket: MockSocket;
+  listeners: Map<string, Array<(...args: unknown[]) => void>>;
+  fire: (event: string, ...args: unknown[]) => void;
+  queueModifyResponse: (result: unknown[]) => void;
+} {
+  const listeners = new Map<string, Array<(...args: unknown[]) => void>>();
+  const modifyResponses: unknown[] = [];
+  const socket = {
+    connected: true,
+    on: vi.fn((event: string, handler: (...args: unknown[]) => void) => {
+      const existing = listeners.get(event) ?? [];
+      existing.push(handler);
+      listeners.set(event, existing);
+      return socket;
+    }),
+    once: vi.fn((event: string, handler: (...args: unknown[]) => void) => {
+      const existing = listeners.get(event) ?? [];
+      existing.push(handler);
+      listeners.set(event, existing);
+      return socket;
+    }),
+    off: vi.fn((event: string, handler: (...args: unknown[]) => void) => {
+      const remaining = (listeners.get(event) ?? []).filter((h) => h !== handler);
+      listeners.set(event, remaining);
+      return socket;
+    }),
+    emit: vi.fn((event: string, payloadOrAck?: unknown, maybeAck?: (payload: unknown) => void) => {
+      if (event === 'world' && typeof payloadOrAck === 'function') {
+        (payloadOrAck as (p: unknown) => void)(worldData);
+      } else if (event === 'modifyDocument' && typeof maybeAck === 'function') {
+        const response = modifyResponses.shift() ?? { result: [{}] };
+        maybeAck(response);
+      }
+      return socket;
+    }),
+    disconnect: vi.fn(() => {
+      socket.connected = false;
+      return socket;
+    }),
+  };
+  const fire = (event: string, ...args: unknown[]) => {
+    for (const handler of [...(listeners.get(event) ?? [])]) {
+      handler(...args);
+    }
+  };
+  /** Queues the next `modifyDocument` ack response (create/update/delete result). */
+  const queueModifyResponse = (result: unknown[]) => {
+    modifyResponses.push({ result });
+  };
+  return { socket, listeners, fire, queueModifyResponse };
+}
+
+describe('FoundryClient scene levels', () => {
+  afterEach(() => {
+    vi.resetAllMocks();
+  });
+
+  async function connectClient(release?: Record<string, unknown>) {
+    const { io } = await import('socket.io-client');
+    const { authenticateFoundry } = await import('../auth.js');
+    vi.mocked(authenticateFoundry).mockResolvedValue({
+      session: 'test-session',
+      userId: 'test-user-id',
+    });
+    const harness = buildMockSocket(structuredClone(baseWorldData(release)));
+    vi.mocked(io).mockReturnValue(harness.socket as never);
+    const client = new FoundryClient({
+      baseUrl: 'http://localhost:30000',
+      username: 'gm',
+      password: 'secret',
+      writeEnabled: true,
+    });
+    const connecting = client.connect();
+    await vi.waitFor(() => expect(harness.listeners.get('session')?.length).toBe(1));
+    harness.fire('session', { userId: 'test-user-id' });
+    await connecting;
+    return { client, ...harness };
+  }
+
+  /** Every `modifyDocument` request sent, in order. */
+  function modifyRequests(socket: MockSocket) {
+    return socket.emit.mock.calls
+      .filter(([event]) => event === 'modifyDocument')
+      .map(
+        ([, request]) =>
+          request as {
+            type: string;
+            action: string;
+            operation: {
+              data?: Array<Record<string, unknown>>;
+              updates?: Array<Record<string, unknown>>;
+              ids?: string[];
+              parentUuid?: string;
+            };
+          },
+      );
+  }
+  const lastRequest = (socket: MockSocket) => modifyRequests(socket).at(-1);
+
+  describe('listLevels / resolveLevelIds', () => {
+    it('lists levels lowest first and marks the initial one', async () => {
+      const { client } = await connectClient();
+      const levels = client.listLevels(SCENE_ID);
+      expect(levels.map((l) => [l.name, l.bottom, l.top, l.initial])).toEqual([
+        ['Ground', 0, 20, true],
+        ['Upper', 20, 40, false],
+      ]);
+      expect(levels[1]?.visibleLevels).toEqual([GROUND]);
+    });
+
+    it('resolves ids and names in any case', async () => {
+      const { client } = await connectClient();
+      expect(client.resolveLevelIds(SCENE_ID, ['upper', GROUND])).toEqual([UPPER, GROUND]);
+    });
+
+    it('names the levels there are when a reference matches none', async () => {
+      const { client } = await connectClient();
+      expect(() => client.resolveLevelIds(SCENE_ID, ['Roof'])).toThrow(
+        /No level "Roof".*Ground \(defaultLevel0000\), Upper/,
+      );
+    });
+  });
+
+  describe('placeables and tokens', () => {
+    it('puts a wall on the named levels', async () => {
+      const { client, socket } = await connectClient();
+      await client.createWall(SCENE_ID, { x1: 0, y1: 0, x2: 100, y2: 0, levels: ['Upper'] });
+      expect(lastRequest(socket)?.operation.data?.[0]).toMatchObject({ levels: [UPPER] });
+    });
+
+    it('leaves levels to FoundryVTT when none are given, and sends [] for every level', async () => {
+      const { client, socket } = await connectClient();
+      await client.createWall(SCENE_ID, { x1: 0, y1: 0, x2: 100, y2: 0 });
+      expect(lastRequest(socket)?.operation.data?.[0]).not.toHaveProperty('levels');
+      await client.createDrawing(SCENE_ID, { x: 0, y: 0, width: 100, height: 100, levels: [] });
+      expect(lastRequest(socket)?.operation.data?.[0]).toMatchObject({ levels: [] });
+    });
+
+    it('refuses an unknown level before sending anything', async () => {
+      const { client, socket } = await connectClient();
+      await expect(
+        client.createRegion(SCENE_ID, { name: 'EZ', levels: ['Basement'] }),
+      ).rejects.toThrow(/No level "Basement"/);
+      expect(modifyRequests(socket)).toHaveLength(0);
+    });
+
+    it("spawns a token on a level's floor", async () => {
+      const { client, socket } = await connectClient();
+      await client.spawnToken(SCENE_ID, ACTOR_ID, 100, 100, { level: 'upper' });
+      expect(lastRequest(socket)?.operation.data?.[0]).toMatchObject({
+        level: UPPER,
+        elevation: 20,
+      });
+    });
+
+    it('moves a token to another level', async () => {
+      const { client, socket } = await connectClient();
+      await client.moveToken(SCENE_ID, 'tokenAAAAAAAAAAA', 200, 200, { level: 'Upper' });
+      expect(lastRequest(socket)?.operation.updates?.[0]).toEqual({
+        _id: 'tokenAAAAAAAAAAA',
+        x: 200,
+        y: 200,
+        level: UPPER,
+        elevation: 20,
+      });
+    });
+  });
+
+  describe('createLevel / updateLevel / deleteLevel', () => {
+    it('stacks a new level on the highest one by default', async () => {
+      const { client, socket } = await connectClient();
+      await client.createLevel(SCENE_ID, { name: 'Roof', visibleLevels: ['Upper', 'Ground'] });
+      const request = lastRequest(socket);
+      expect(request?.type).toBe('Level');
+      expect(request?.operation.parentUuid).toBe(`Scene.${SCENE_ID}`);
+      expect(request?.operation.data?.[0]).toEqual({
+        name: 'Roof',
+        // grid distance 5: FoundryVTT's default height is 4 grid distances
+        elevation: { bottom: 40, top: 60 },
+        visibility: { levels: [UPPER, GROUND] },
+      });
+    });
+
+    it('refuses a top below the bottom', async () => {
+      const { client } = await connectClient();
+      await expect(
+        client.createLevel(SCENE_ID, { name: 'Pit', bottom: 0, top: -10 }),
+      ).rejects.toThrow(/top \(-10\) is below bottom \(0\)/);
+    });
+
+    it('updates only the fields given, and the initial level on the scene', async () => {
+      const { client, socket } = await connectClient();
+      await client.updateLevel(SCENE_ID, 'Upper', {
+        name: 'Loft',
+        backgroundSrc: '',
+        initial: true,
+      });
+      const [levelUpdate, sceneUpdate] = modifyRequests(socket).slice(-2);
+      expect(levelUpdate?.type).toBe('Level');
+      expect(levelUpdate?.operation.updates?.[0]).toEqual({
+        _id: UPPER,
+        name: 'Loft',
+        'background.src': null,
+      });
+      expect(sceneUpdate?.type).toBe('Scene');
+      expect(sceneUpdate?.operation.updates?.[0]).toEqual({ _id: SCENE_ID, initialLevel: UPPER });
+    });
+
+    it('refuses to delete a level tokens stand on unless forced', async () => {
+      const { client, socket } = await connectClient();
+      await expect(client.deleteLevel(SCENE_ID, 'Ground')).rejects.toThrow(/1 token\(s\)/);
+      expect(modifyRequests(socket)).toHaveLength(0);
+      await client.deleteLevel(SCENE_ID, 'Ground', { force: true });
+      expect(lastRequest(socket)?.operation.ids).toEqual([GROUND]);
+    });
+
+    it("refuses to delete the scene's only level", async () => {
+      const { client } = await connectClient();
+      const scene = client.getScenes().find((s) => s._id === SCENE_ID);
+      if (scene?.levels) {
+        scene.levels = scene.levels.filter((l) => l._id === UPPER);
+      }
+      await expect(client.deleteLevel(SCENE_ID, 'Upper')).rejects.toThrow(/only level/);
+    });
+
+    it('refuses levels on FoundryVTT before v14', async () => {
+      const { client } = await connectClient({ version: '13.351' });
+      await expect(client.createLevel(SCENE_ID, { name: 'Roof' })).rejects.toThrow(/v14/);
+    });
+  });
+
+  describe('createScene with levels', () => {
+    it('stacks the levels, gives the first the background, and shows lower levels', async () => {
+      const { client, socket } = await connectClient();
+      await client.createScene('House', 'maps/house.webp', {
+        width: 1000,
+        height: 1000,
+        gridDistance: 5,
+        levels: [
+          { name: 'Cellar', bottom: -20, top: 0 },
+          { name: 'Ground' },
+          { name: 'Attic', backgroundSrc: 'maps/attic.webp' },
+        ],
+        initialLevel: 'Ground',
+      });
+      const data = lastRequest(socket)?.operation.data?.[0] as {
+        levels: Array<{
+          _id: string;
+          name: string;
+          elevation: unknown;
+          background?: unknown;
+          visibility: { levels: string[] };
+        }>;
+        initialLevel: string;
+      };
+      expect(data.levels.map((l) => [l.name, l.elevation])).toEqual([
+        ['Cellar', { bottom: -20, top: 0 }],
+        ['Ground', { bottom: 0, top: 20 }],
+        ['Attic', { bottom: 20, top: 40 }],
+      ]);
+      const [cellar, ground, attic] = data.levels;
+      expect(cellar?._id).toBe(GROUND);
+      expect(cellar?.background).toEqual({ src: 'maps/house.webp', color: '#999999' });
+      expect(ground?.background).toBeUndefined();
+      expect(attic?.visibility.levels).toEqual([cellar?._id, ground?._id]);
+      expect(data.initialLevel).toBe(ground?._id);
+      expect(new Set(data.levels.map((l) => l._id)).size).toBe(3);
+      for (const level of data.levels) {
+        expect(level._id).toMatch(/^[a-zA-Z0-9]{16}$/);
+      }
+    });
+
+    it('refuses two levels with the same name', async () => {
+      const { client } = await connectClient();
+      await expect(
+        client.createScene('House', 'maps/house.webp', {
+          width: 1000,
+          height: 1000,
+          levels: [{ name: 'Floor' }, { name: 'floor' }],
+        }),
+      ).rejects.toThrow(/Two levels are named/);
+    });
+  });
+});

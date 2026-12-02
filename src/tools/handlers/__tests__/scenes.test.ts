@@ -2,7 +2,7 @@ import { McpError } from '@modelcontextprotocol/sdk/types.js';
 import { describe, expect, it, vi } from 'vitest';
 import type { FoundryClient, SceneToken } from '../../../foundry/client.js';
 import type { FoundryScene, WorldScene } from '../../../foundry/types.js';
-import { handleGetSceneInfo, handleListTokens } from '../scenes.js';
+import { handleGetSceneInfo, handleListTokens, withLevels } from '../scenes.js';
 
 const SCENE_ID = 'ssssssssssssssss'; // 16 alphanumeric chars
 const OTHER_SCENE_ID = 'oooooooooooooooo';
@@ -134,5 +134,43 @@ describe('handleListTokens', () => {
     const client = createMockClient({ scenes: [] });
     await expect(handleListTokens({}, client)).rejects.toThrow(McpError);
     expect(client.listTokens).not.toHaveBeenCalled();
+  });
+});
+
+describe('withLevels', () => {
+  const scene = (levels: Array<{ _id: string; name: string }>) =>
+    ({
+      _id: SCENE_ID,
+      levels,
+      tokens: [{ _id: 't1', level: 'L2' }],
+      walls: [
+        { _id: 'w1', levels: ['L1'] },
+        { _id: 'w2', levels: [] },
+        { _id: 'w3', levels: ['L1', 'L2'] },
+      ],
+    }) as unknown as WorldScene;
+  const two = [
+    { _id: 'L1', name: 'Ground' },
+    { _id: 'L2', name: 'Upper' },
+  ];
+
+  it('names the levels of walls and the like, "all levels" for none', () => {
+    const lines = withLevels(
+      scene(two),
+      'walls',
+      [{ id: 'w1' }, { id: 'w2' }, { id: 'w3' }],
+      ['a', 'b', 'c'],
+    );
+    expect(lines).toEqual(['a — levels Ground', 'b — all levels', 'c — levels Ground, Upper']);
+  });
+
+  it("names a token's level", () => {
+    expect(withLevels(scene(two), 'tokens', [{ id: 't1' }], ['t'])).toEqual(['t — level Upper']);
+  });
+
+  it('leaves one-level scenes alone', () => {
+    expect(
+      withLevels(scene([two[0] as { _id: string; name: string }]), 'walls', [{ id: 'w1' }], ['a']),
+    ).toEqual(['a']);
   });
 });

@@ -27,6 +27,10 @@ export const WRITE_TOOLS: ReadonlySet<string> = new Set([
   'set_scene_lighting',
   'reset_fog',
   'set_scene_weather',
+  // levelMutationTools (list_levels is a read)
+  'create_level',
+  'update_level',
+  'delete_level',
   // wallMutationTools (list_walls is a read)
   'create_wall',
   'delete_wall',

@@ -74,6 +74,12 @@ import {
 } from './handlers/journal-mutations.js';
 import { handleGetJournal, handleSearchJournals } from './handlers/journals.js';
 import {
+  handleCreateLevel,
+  handleDeleteLevel,
+  handleListLevels,
+  handleUpdateLevel,
+} from './handlers/levels.js';
+import {
   handleCaptureScene,
   handleGetActorStats,
   handleGetDocumentSchema,
@@ -336,6 +342,19 @@ export async function routeToolRequest(
         args as { actorId?: string; sceneId?: string; tokenId?: string; itemId: string },
         foundryClient,
       );
+
+    // Scene level tools (FoundryVTT v14)
+    case 'list_levels':
+      return handleListLevels(args as { sceneId?: string }, foundryClient);
+    case 'create_level':
+      return handleCreateLevel(
+        args as unknown as Parameters<typeof handleCreateLevel>[0],
+        foundryClient,
+      );
+    case 'update_level':
+      return handleUpdateLevel(args as Parameters<typeof handleUpdateLevel>[0], foundryClient);
+    case 'delete_level':
+      return handleDeleteLevel(args as Parameters<typeof handleDeleteLevel>[0], foundryClient);
 
     // Scene tools
     case 'get_scene_info':

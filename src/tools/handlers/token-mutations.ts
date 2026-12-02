@@ -110,10 +110,10 @@ interface TokenActorRef {
  * only scopes the lookup (the parent scene is derived from the located token).
  */
 export async function handleMoveToken(
-  args: { tokenId: string; x: number; y: number; sceneId?: string },
+  args: { tokenId: string; x: number; y: number; sceneId?: string; level?: string },
   foundryClient: FoundryClient,
 ) {
-  const { tokenId, x, y, sceneId } = args;
+  const { tokenId, x, y, sceneId, level } = args;
 
   if (!tokenId || typeof tokenId !== 'string') {
     throw new McpError(ErrorCode.InvalidParams, 'tokenId is required and must be a string');
@@ -137,7 +137,13 @@ export async function handleMoveToken(
 
   return withToolError('move token', async () => {
     const tokenName = (located.token as TokenActorRef).name ?? tokenId;
-    await foundryClient.moveToken(located.scene._id, tokenId, x, y);
+    await foundryClient.moveToken(
+      located.scene._id,
+      tokenId,
+      x,
+      y,
+      level !== undefined ? { level } : {},
+    );
 
     return {
       content: [
@@ -146,7 +152,7 @@ export async function handleMoveToken(
           text: `🚶 **Token Moved**
 **Token:** ${tokenName} (${tokenId})
 **Scene:** ${located.scene.name} (${located.scene._id})
-**Position:** (${x}, ${y})`,
+**Position:** (${x}, ${y})${level !== undefined ? `\n**Level:** ${level}` : ''}`,
         },
       ],
     };
@@ -388,10 +394,12 @@ export async function handleSpawnToken(
     sceneId?: string;
     name?: string;
     hidden?: boolean;
+    /** Level id or name (FoundryVTT v14); default: the scene's initial level. */
+    level?: string;
   },
   foundryClient: FoundryClient,
 ) {
-  const { actorId, x, y, name, hidden } = args;
+  const { actorId, x, y, name, hidden, level } = args;
 
   if (!actorId || typeof actorId !== 'string') {
     throw new McpError(ErrorCode.InvalidParams, 'actorId is required and must be a string');
@@ -421,9 +429,12 @@ export async function handleSpawnToken(
   return withToolError('spawn token', async () => {
     const scenes = foundryClient.getScenes();
     const scene = scenes.find((s) => s._id === sceneId);
-    const tokenOptions: { name?: string; hidden?: boolean } = {};
+    const tokenOptions: { name?: string; hidden?: boolean; level?: string } = {};
     if (name) {
       tokenOptions.name = name;
+    }
+    if (level !== undefined) {
+      tokenOptions.level = level;
     }
     if (hidden !== undefined) {
       tokenOptions.hidden = hidden;
@@ -442,7 +453,7 @@ export async function handleSpawnToken(
 **Token ID:** ${tokenId}
 **Actor:** ${actorId}
 **Scene:** ${scene?.name ?? sceneId} (${sceneId})
-**Position:** (${x}, ${y})`,
+**Position:** (${x}, ${y})${level !== undefined ? `\n**Level:** ${level}` : ''}`,
         },
       ],
     };

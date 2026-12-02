@@ -554,6 +554,45 @@ export const sceneMutationTools = [
     inputSchema: {
       type: 'object',
       properties: {
+        levels: {
+          type: 'array',
+          description:
+            'FoundryVTT v14: build the scene as several levels (floors), lowest first. The first level gets backgroundSrc unless it names its own; by default each level shows the levels below it. Omit for a one-level scene.',
+          items: {
+            type: 'object',
+            properties: {
+              name: { type: 'string', description: 'Level name, e.g. "Ground floor"' },
+              bottom: {
+                type: 'number',
+                description: "Floor elevation; default: the level below's top (0 for the first)",
+              },
+              top: {
+                type: 'number',
+                description: 'Ceiling elevation; default: bottom + 4 grid distances',
+              },
+              backgroundSrc: {
+                type: 'string',
+                description:
+                  'Data-relative image of this floor (upper floors: a transparent PNG/WebP shows the levels below)',
+              },
+              foregroundSrc: {
+                type: 'string',
+                description: 'Data-relative image drawn above tokens (roofs, canopies)',
+              },
+              color: { type: 'string', description: 'Hex fill where the background has no image' },
+              visibleLevels: {
+                type: 'array',
+                items: { type: 'string' },
+                description: 'Other levels (names or ids) drawn while this one is viewed',
+              },
+            },
+            required: ['name'],
+          },
+        },
+        initialLevel: {
+          type: 'string',
+          description: 'With levels: name of the level players start on (default: the first)',
+        },
         name: {
           type: 'string',
           description: 'Scene display name',
@@ -716,6 +755,140 @@ export const sceneMutationTools = [
  * use the core `modifyDocument` protocol). `ds` (door state) is a plain
  * field on the `Wall` embedded document, so none of this needs canvas access.
  */
+/**
+ * Scene level tools (FoundryVTT v14): a scene's floors.
+ */
+export const levelTools = [
+  {
+    name: 'list_levels',
+    description:
+      "List a scene's levels (FoundryVTT v14 floors), lowest first: id, name, elevation range, background/foreground images, which other levels show through, and the initial one. Use when: building or inspecting a multi-floor map, or finding the level id/name that spawn_token, move_token and the create_* placement tools take.",
+    inputSchema: {
+      type: 'object',
+      properties: {
+        sceneId: {
+          type: 'string',
+          description: 'Optional scene id; defaults to the currently active scene',
+        },
+      },
+    },
+  },
+];
+
+export const levelMutationTools = [
+  {
+    name: 'create_level',
+    description:
+      'Add a level (floor) to an existing FoundryVTT v14 scene, with its own elevation range and images. By default it sits on top of the highest level. Use when: adding a basement, an upper floor or a rooftop to a map. Do not use when: building a new multi-floor scene - pass levels to create_scene. ' +
+      WRITE_GATE,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        sceneId: {
+          type: 'string',
+          description: 'Optional scene id; defaults to the currently active scene',
+        },
+        name: { type: 'string', description: 'Level name, e.g. "Ground floor"' },
+        bottom: {
+          type: 'number',
+          description: "Floor elevation; default: the top of the scene's highest level",
+        },
+        top: {
+          type: 'number',
+          description: 'Ceiling elevation; default: bottom + 4 grid distances',
+        },
+        backgroundSrc: {
+          type: 'string',
+          description:
+            'Data-relative image of this floor (upper floors: a transparent PNG/WebP shows the levels below)',
+        },
+        foregroundSrc: {
+          type: 'string',
+          description: 'Data-relative image drawn above tokens (roofs, canopies)',
+        },
+        color: { type: 'string', description: 'Hex fill where the background has no image' },
+        visibleLevels: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Other levels (names or ids) drawn while this one is viewed',
+        },
+      },
+      required: ['name'],
+    },
+  },
+  {
+    name: 'update_level',
+    description:
+      'Change a FoundryVTT v14 scene level: name, elevation, images, colour, which other levels show through it, or make it the level players start on. Only the fields given change; an empty backgroundSrc/foregroundSrc removes the image. ' +
+      WRITE_GATE,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        sceneId: {
+          type: 'string',
+          description: 'Optional scene id; defaults to the currently active scene',
+        },
+        level: {
+          type: 'string',
+          description: 'The level, by id or name (see list_levels)',
+        },
+        name: { type: 'string', description: 'New name' },
+        bottom: {
+          type: 'number',
+          description: 'New floor elevation',
+        },
+        top: {
+          type: 'number',
+          description: 'New ceiling elevation',
+        },
+        backgroundSrc: {
+          type: 'string',
+          description: 'New floor image; empty string removes it',
+        },
+        foregroundSrc: {
+          type: 'string',
+          description: 'New image drawn above tokens; empty string removes it',
+        },
+        color: { type: 'string', description: 'Hex fill where the background has no image' },
+        visibleLevels: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Replaces the other levels (names or ids) drawn while this one is viewed',
+        },
+        initial: {
+          type: 'boolean',
+          description: 'true to make this the level players start on',
+        },
+      },
+      required: ['level'],
+    },
+  },
+  {
+    name: 'delete_level',
+    description:
+      "Delete a FoundryVTT v14 scene level. Refuses the scene's only level, and a level tokens still stand on unless force is true. Walls, regions and other placeables limited to it are not deleted. " +
+      WRITE_GATE,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        sceneId: {
+          type: 'string',
+          description: 'Optional scene id; defaults to the currently active scene',
+        },
+        level: {
+          type: 'string',
+          description: 'The level, by id or name (see list_levels)',
+        },
+        force: {
+          type: 'boolean',
+          description: 'Delete even when tokens stand on the level',
+        },
+      },
+      required: ['level'],
+    },
+  },
+];
+
 export const wallMutationTools = [
   {
     name: 'list_walls',
@@ -739,6 +912,12 @@ export const wallMutationTools = [
     inputSchema: {
       type: 'object',
       properties: {
+        levels: {
+          type: 'array',
+          items: { type: 'string' },
+          description:
+            'FoundryVTT v14 scene levels this belongs to, by id or name (see list_levels). Omitted or empty = every level.',
+        },
         sceneId: {
           type: 'string',
           description: 'The ID of the scene to place the wall on',
@@ -920,6 +1099,12 @@ export const tileMutationTools = [
     inputSchema: {
       type: 'object',
       properties: {
+        levels: {
+          type: 'array',
+          items: { type: 'string' },
+          description:
+            'FoundryVTT v14 scene levels this belongs to, by id or name (see list_levels). Omitted or empty = every level.',
+        },
         sceneId: {
           type: 'string',
           description: 'The ID of the scene to place the tile on',
@@ -1084,6 +1269,12 @@ export const placeableMutationTools = [
     inputSchema: {
       type: 'object',
       properties: {
+        levels: {
+          type: 'array',
+          items: { type: 'string' },
+          description:
+            'FoundryVTT v14 scene levels this belongs to, by id or name (see list_levels). Omitted or empty = every level.',
+        },
         sceneId: {
           type: 'string',
           description: 'Optional Scene ID; defaults to the active scene',
@@ -1195,6 +1386,12 @@ export const placeableMutationTools = [
     inputSchema: {
       type: 'object',
       properties: {
+        levels: {
+          type: 'array',
+          items: { type: 'string' },
+          description:
+            'FoundryVTT v14 scene levels this belongs to, by id or name (see list_levels). Omitted or empty = every level.',
+        },
         path: { type: 'string', description: 'Audio file path (e.g. "assets/audio/rain.mp3")' },
         sceneId: { type: 'string', description: 'Optional Scene ID; defaults to the active scene' },
         x: { type: 'number', description: 'Pixel x coordinate (center)' },
@@ -1255,6 +1452,12 @@ export const placeableMutationTools = [
     inputSchema: {
       type: 'object',
       properties: {
+        levels: {
+          type: 'array',
+          items: { type: 'string' },
+          description:
+            'FoundryVTT v14 scene levels this belongs to, by id or name (see list_levels). Omitted or empty = every level.',
+        },
         sceneId: { type: 'string', description: 'Optional Scene ID; defaults to the active scene' },
         entryId: {
           type: 'string',
@@ -1317,6 +1520,12 @@ export const placeableMutationTools = [
     inputSchema: {
       type: 'object',
       properties: {
+        levels: {
+          type: 'array',
+          items: { type: 'string' },
+          description:
+            'FoundryVTT v14 scene levels this belongs to, by id or name (see list_levels). Omitted or empty = every level.',
+        },
         x: { type: 'number', description: 'Pixel x coordinate (top-left)' },
         y: { type: 'number', description: 'Pixel y coordinate (top-left)' },
         shape: {
@@ -1757,6 +1966,11 @@ export const tokenMutationTools = [
     inputSchema: {
       type: 'object',
       properties: {
+        level: {
+          type: 'string',
+          description:
+            "FoundryVTT v14: move the token to this scene level as well (id or name, see list_levels), e.g. up a staircase; it stands on that level's floor elevation.",
+        },
         tokenId: {
           type: 'string',
           description: 'The ID of the token to move',
@@ -1820,6 +2034,11 @@ export const tokenMutationTools = [
     inputSchema: {
       type: 'object',
       properties: {
+        level: {
+          type: 'string',
+          description:
+            "FoundryVTT v14 scene level to place the token on, by id or name (see list_levels); it stands on that level's floor elevation. Default: the scene's initial level.",
+        },
         actorId: {
           type: 'string',
           description: 'The ID of the actor the new token represents',
@@ -3219,6 +3438,12 @@ export const regionTools = [
     inputSchema: {
       type: 'object',
       properties: {
+        levels: {
+          type: 'array',
+          items: { type: 'string' },
+          description:
+            'FoundryVTT v14 scene levels this belongs to, by id or name (see list_levels). Omitted or empty = every level.',
+        },
         name: { type: 'string', description: 'Region display name' },
         sceneId: {
           type: 'string',
@@ -3379,6 +3604,8 @@ export function getAllTools() {
     ...itemMutationTools,
     ...sceneTools,
     ...sceneMutationTools,
+    ...levelTools,
+    ...levelMutationTools,
     ...wallMutationTools,
     ...tileTools,
     ...tileMutationTools,

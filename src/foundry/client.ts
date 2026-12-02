@@ -5,6 +5,7 @@
  * caches worldData in memory, and serves all queries from the snapshot.
  */
 
+import { randomBytes } from 'node:crypto';
 import { type Dirent, readdirSync } from 'node:fs';
 import {
   join as pathJoin,
@@ -170,6 +171,41 @@ export type WallType = 'wall' | 'door' | 'secretDoor' | 'terrain' | 'invisible' 
  * (`BaseScene.metadata.defaultLevelId`).
  */
 const DEFAULT_LEVEL_ID = 'defaultLevel0000';
+
+/** A level to create: everything but the name is optional. */
+export interface LevelInput {
+  name: string;
+  /** Elevation of the floor; default: the previous level's top, or 0. */
+  bottom?: number;
+  /** Elevation of the ceiling; default: bottom + 4 grid distances (FoundryVTT's default). */
+  top?: number;
+  /** Data-relative image drawn as this level's floor. */
+  backgroundSrc?: string;
+  /** Data-relative image drawn above tokens (roofs, canopies). */
+  foregroundSrc?: string;
+  /** Fill colour where the background has no image. */
+  color?: string;
+  /** Level ids or names also drawn while this one is viewed (e.g. the floors below). */
+  visibleLevels?: string[];
+}
+
+/** A scene's level, summarised for listings. */
+export interface SceneLevelSummary {
+  id: string;
+  name: string;
+  bottom: number | null;
+  top: number | null;
+  backgroundSrc: string | null;
+  foregroundSrc: string | null;
+  visibleLevels: string[];
+  initial: boolean;
+}
+
+/** A new 16-character document id, as FoundryVTT's `randomID` makes them. */
+function newDocumentId(): string {
+  const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+  return Array.from(randomBytes(16), (b) => chars[b % chars.length]).join('');
+}
 
 const WALL_TYPE_PRESETS: Record<WallType, Record<string, number>> = {
   wall: {},
@@ -3327,7 +3363,13 @@ export class FoundryClient {
    * @param y - target y pixel coordinate (finite number)
    * @returns the updated token document
    */
-  async moveToken(sceneId: string, tokenId: string, x: number, y: number): Promise<unknown> {
+  async moveToken(
+    sceneId: string,
+    tokenId: string,
+    x: number,
+    y: number,
+    options: { level?: string } = {},
+  ): Promise<unknown> {
     this.assertWriteable();
     if (!FOUNDRY_ID_PATTERN.test(sceneId)) {
       throw new Error(`Invalid sceneId format: ${sceneId}`);
@@ -3338,8 +3380,12 @@ export class FoundryClient {
     if (!Number.isFinite(x) || !Number.isFinite(y)) {
       throw new Error(`Invalid coordinates: (${x}, ${y}) — x and y must be finite numbers`);
     }
+    const update: Record<string, unknown> = { _id: tokenId, x, y };
+    if (options.level !== undefined) {
+      Object.assign(update, this.tokenLevelData(sceneId, options.level));
+    }
     const result = await this.modifyDocument('Token', 'update', {
-      updates: [{ _id: tokenId, x, y }],
+      updates: [update],
       parentUuid: `Scene.${sceneId}`,
       diff: true,
       recursive: true,
@@ -4476,7 +4522,7 @@ export class FoundryClient {
     actorId: string,
     x: number,
     y: number,
-    options: { name?: string; hidden?: boolean } = {},
+    options: { name?: string; hidden?: boolean; level?: string } = {},
   ): Promise<unknown> {
     this.assertWriteable();
     if (!FOUNDRY_ID_PATTERN.test(sceneId)) {
@@ -4508,6 +4554,9 @@ export class FoundryClient {
     };
     if (options.hidden !== undefined) {
       tokenData.hidden = options.hidden;
+    }
+    if (options.level !== undefined) {
+      Object.assign(tokenData, this.tokenLevelData(sceneId, options.level));
     }
     const result = await this.modifyDocument('Token', 'create', {
       data: [tokenData],
@@ -5526,6 +5575,13 @@ export class FoundryClient {
       padding?: number;
       backgroundColor?: string;
       activate?: boolean;
+      /**
+       * FoundryVTT v14: the scene's levels, lowest first. The first one
+       * gets the scene's background unless it names its own. Default: one level.
+       */
+      levels?: LevelInput[];
+      /** Name of the level players start on; default: the first. */
+      initialLevel?: string;
     } = {},
   ): Promise<unknown> {
     this.assertWriteable();
@@ -5548,19 +5604,30 @@ export class FoundryClient {
     // without one has nothing to draw. The Foundry client adds a default
     // Level in Scene#_preCreate (client/documents/scene.mjs, 14.370:
     // 1009-1031), which a socket create never runs, so it is built here.
+    if (options.levels !== undefined) {
+      this.assertLevelsSupported();
+    }
     const backgroundData =
-      this.getCoreGeneration() >= 14
-        ? {
-            levels: [
-              {
-                _id: DEFAULT_LEVEL_ID,
-                name: 'Level',
-                background: { src: backgroundSrc, color: backgroundColor },
-              },
-            ],
-            initialLevel: DEFAULT_LEVEL_ID,
-          }
-        : { background: { src: backgroundSrc }, backgroundColor };
+      options.levels && options.levels.length > 0
+        ? this.buildSceneLevels(
+            options.levels,
+            backgroundSrc,
+            backgroundColor,
+            options.gridDistance ?? 1,
+            options.initialLevel,
+          )
+        : this.getCoreGeneration() >= 14
+          ? {
+              levels: [
+                {
+                  _id: DEFAULT_LEVEL_ID,
+                  name: 'Level',
+                  background: { src: backgroundSrc, color: backgroundColor },
+                },
+              ],
+              initialLevel: DEFAULT_LEVEL_ID,
+            }
+          : { background: { src: backgroundSrc }, backgroundColor };
 
     const data: Record<string, unknown> = {
       name,
@@ -5584,6 +5651,358 @@ export class FoundryClient {
     return created;
   }
 
+  // ── Scene Levels (FoundryVTT v14) ────────────────────────────────────
+
+  /**
+   * `levels` and `initialLevel` for a new multi-level scene. Levels stack
+   * in the order given; unless told otherwise, each one shows the levels
+   * below it (an upper floor's transparent parts reveal the floor beneath).
+   */
+  private buildSceneLevels(
+    inputs: LevelInput[],
+    backgroundSrc: string,
+    backgroundColor: string,
+    gridDistance: number,
+    initialLevel: string | undefined,
+  ): { levels: Record<string, unknown>[]; initialLevel: string } {
+    if (!Array.isArray(inputs)) {
+      throw new Error('levels must be an array');
+    }
+    const ids = inputs.map((_, i) => (i === 0 ? DEFAULT_LEVEL_ID : newDocumentId()));
+    const byName = new Map<string, string>();
+    inputs.forEach((input, i) => {
+      const key = String(input?.name ?? '')
+        .trim()
+        .toLowerCase();
+      if (byName.has(key)) {
+        throw new Error(`Two levels are named "${input.name}": level names must differ`);
+      }
+      byName.set(key, ids[i] as string);
+    });
+    const resolve = (ref: string) => {
+      const id = ids.includes(ref) ? ref : byName.get(String(ref).trim().toLowerCase());
+      if (!id) {
+        throw new Error(`No level "${ref}" among the levels given`);
+      }
+      return id;
+    };
+    let previousTop: number | null = null;
+    const levels = inputs.map((input, i) => {
+      const own = { ...input };
+      if (i === 0) {
+        own.backgroundSrc ||= backgroundSrc;
+        own.color ??= backgroundColor;
+      }
+      const visible = input.visibleLevels
+        ? input.visibleLevels.map(resolve).filter((id) => id !== ids[i])
+        : ids.slice(0, i);
+      const data = this.buildLevelData(own, previousTop, gridDistance, visible);
+      previousTop = (data.elevation as { top: number }).top;
+      return { _id: ids[i], ...data };
+    });
+    return { levels, initialLevel: initialLevel ? resolve(initialLevel) : (ids[0] as string) };
+  }
+
+  /** The cached scene, or an error naming the problem. */
+  private requireScene(sceneId: string): WorldScene {
+    if (!FOUNDRY_ID_PATTERN.test(sceneId)) {
+      throw new Error(`Invalid sceneId format: ${sceneId}`);
+    }
+    const scene = this.worldData?.scenes.find((s) => s._id === sceneId);
+    if (!scene) {
+      throw new Error(`Scene not found: ${sceneId}`);
+    }
+    return scene;
+  }
+
+  /** Refuses level work on a FoundryVTT before v14, which has no Levels. */
+  private assertLevelsSupported(): void {
+    const generation = this.getCoreGeneration();
+    if (generation !== 0 && generation < 14) {
+      throw new Error(
+        `Scene levels need FoundryVTT v14 or later; this server runs v${generation}.`,
+      );
+    }
+  }
+
+  /**
+   * The scene's levels from the cached world snapshot, lowest first (by
+   * bottom elevation, then sort). An empty list on FoundryVTT before v14.
+   */
+  listLevels(sceneId: string): SceneLevelSummary[] {
+    const scene = this.requireScene(sceneId);
+    const levels = Array.isArray(scene.levels) ? scene.levels : [];
+    const initialId =
+      (typeof scene.initialLevel === 'string' && levels.some((l) => l._id === scene.initialLevel)
+        ? scene.initialLevel
+        : levels[0]?._id) ?? null;
+    return levels
+      .map((level) => ({
+        id: level._id,
+        name: level.name,
+        bottom: typeof level.elevation?.bottom === 'number' ? level.elevation.bottom : null,
+        top: typeof level.elevation?.top === 'number' ? level.elevation.top : null,
+        backgroundSrc: level.background?.src ?? null,
+        foregroundSrc: level.foreground?.src ?? null,
+        visibleLevels: Array.isArray(level.visibility?.levels) ? [...level.visibility.levels] : [],
+        initial: level._id === initialId,
+        sort: typeof level.sort === 'number' ? level.sort : 0,
+      }))
+      .sort((a, b) => (a.bottom ?? -Infinity) - (b.bottom ?? -Infinity) || a.sort - b.sort)
+      .map(({ sort: _sort, ...summary }) => summary);
+  }
+
+  /**
+   * Resolves level references (ids, or names in any case) to level ids.
+   *
+   * @throws when a reference matches no level, or a name matches several
+   */
+  resolveLevelIds(sceneId: string, refs: readonly string[]): string[] {
+    const levels = this.listLevels(sceneId);
+    if (refs.length > 0 && levels.length === 0) {
+      this.assertLevelsSupported();
+      throw new Error(`Scene ${sceneId} has no levels.`);
+    }
+    return refs.map((ref) => {
+      const byId = levels.find((l) => l.id === ref);
+      if (byId) {
+        return byId.id;
+      }
+      const byName = levels.filter((l) => l.name.toLowerCase() === String(ref).toLowerCase());
+      if (byName.length === 1 && byName[0]) {
+        return byName[0].id;
+      }
+      const available = levels.map((l) => `${l.name} (${l.id})`).join(', ');
+      throw new Error(
+        byName.length > 1
+          ? `Level name "${ref}" is ambiguous on this scene — use its id: ${available}`
+          : `No level "${ref}" on this scene. Levels: ${available}`,
+      );
+    });
+  }
+
+  /**
+   * `level` and `elevation` for a token placed on a level: it stands on the
+   * level's floor, as FoundryVTT's own level change puts it
+   * (ChangeLevelRegionBehaviorType: `elevation: destinationLevel.elevation.base`).
+   */
+  private tokenLevelData(sceneId: string, level: string): { level: string; elevation?: number } {
+    if (typeof level !== 'string' || !level) {
+      throw new Error('level must be a level id or name');
+    }
+    const [id] = this.resolveLevelIds(sceneId, [level]);
+    const bottom = this.listLevels(sceneId).find((l) => l.id === id)?.bottom;
+    return {
+      level: id as string,
+      ...(typeof bottom === 'number' && Number.isFinite(bottom) ? { elevation: bottom } : {}),
+    };
+  }
+
+  /** Sets `levels` on placeable data when the caller named some. */
+  private applyLevels(
+    sceneId: string,
+    data: Record<string, unknown>,
+    levels: readonly string[] | undefined,
+  ): void {
+    if (levels === undefined) {
+      return;
+    }
+    if (!Array.isArray(levels)) {
+      throw new Error('levels must be an array of level ids or names');
+    }
+    data.levels = levels.length === 0 ? [] : this.resolveLevelIds(sceneId, levels);
+  }
+
+  /**
+   * Level source data for a create: elevation stacked on `previousTop` when
+   * not given, images and colour only when set. `visibleLevels` must already
+   * be ids.
+   */
+  private buildLevelData(
+    input: LevelInput,
+    previousTop: number | null,
+    gridDistance: number,
+    visibleLevelIds: string[] | undefined,
+  ): Record<string, unknown> {
+    if (!input || typeof input.name !== 'string' || !input.name.trim()) {
+      throw new Error('Every level needs a name');
+    }
+    for (const key of ['bottom', 'top'] as const) {
+      if (input[key] !== undefined && !Number.isFinite(input[key])) {
+        throw new Error(`Level "${input.name}": ${key} must be a finite number`);
+      }
+    }
+    if (input.color !== undefined && !HEX_COLOR_PATTERN.test(input.color)) {
+      throw new Error(`Level "${input.name}": color must be a 6-digit hex color (e.g. #999999)`);
+    }
+    const bottom = input.bottom ?? previousTop ?? 0;
+    const top = input.top ?? bottom + gridDistance * 4;
+    if (top < bottom) {
+      throw new Error(`Level "${input.name}": top (${top}) is below bottom (${bottom})`);
+    }
+    const background: Record<string, unknown> = {};
+    if (input.backgroundSrc) {
+      background.src = input.backgroundSrc;
+    }
+    if (input.color) {
+      background.color = input.color;
+    }
+    const data: Record<string, unknown> = {
+      name: input.name.trim(),
+      elevation: { bottom, top },
+    };
+    if (Object.keys(background).length > 0) {
+      data.background = background;
+    }
+    if (input.foregroundSrc) {
+      data.foreground = { src: input.foregroundSrc };
+    }
+    if (visibleLevelIds) {
+      data.visibility = { levels: visibleLevelIds };
+    }
+    return data;
+  }
+
+  /**
+   * Adds a level to a scene. Its elevation defaults to sitting on top of the
+   * scene's highest level.
+   *
+   * @returns the created level document
+   */
+  async createLevel(sceneId: string, input: LevelInput): Promise<unknown> {
+    this.assertWriteable();
+    this.assertLevelsSupported();
+    const scene = this.requireScene(sceneId);
+    const existing = this.listLevels(sceneId);
+    const highestTop = existing.reduce<number | null>(
+      (top, l) => (l.top !== null && (top === null || l.top > top) ? l.top : top),
+      null,
+    );
+    const visible =
+      input.visibleLevels !== undefined
+        ? this.resolveLevelIds(sceneId, input.visibleLevels)
+        : undefined;
+    const distance = scene.grid?.distance;
+    const data = this.buildLevelData(
+      input,
+      highestTop,
+      typeof distance === 'number' && distance > 0 ? distance : 1,
+      visible,
+    );
+    const result = await this.modifyDocument('Level', 'create', {
+      data: [data],
+      parentUuid: `Scene.${sceneId}`,
+    });
+    return result[0];
+  }
+
+  /**
+   * Changes a level: name, elevation, images, colour or which other levels
+   * show through it. Only the fields given change.
+   */
+  async updateLevel(
+    sceneId: string,
+    level: string,
+    changes: Partial<LevelInput> & { initial?: boolean },
+  ): Promise<unknown> {
+    this.assertWriteable();
+    this.assertLevelsSupported();
+    const [levelId] = this.resolveLevelIds(sceneId, [level]);
+    const current = this.listLevels(sceneId).find((l) => l.id === levelId);
+    if (!levelId || !current) {
+      throw new Error(`No level "${level}" on this scene`);
+    }
+    const update: Record<string, unknown> = { _id: levelId };
+    if (changes.name !== undefined) {
+      if (typeof changes.name !== 'string' || !changes.name.trim()) {
+        throw new Error('name must be a non-empty string');
+      }
+      update.name = changes.name.trim();
+    }
+    for (const key of ['bottom', 'top'] as const) {
+      if (changes[key] !== undefined) {
+        if (!Number.isFinite(changes[key])) {
+          throw new Error(`${key} must be a finite number`);
+        }
+        update[`elevation.${key}`] = changes[key];
+      }
+    }
+    const bottom = changes.bottom ?? current.bottom ?? -Infinity;
+    const top = changes.top ?? current.top ?? Infinity;
+    if (top < bottom) {
+      throw new Error(`top (${top}) would be below bottom (${bottom})`);
+    }
+    if (changes.backgroundSrc !== undefined) {
+      update['background.src'] = changes.backgroundSrc || null;
+    }
+    if (changes.foregroundSrc !== undefined) {
+      update['foreground.src'] = changes.foregroundSrc || null;
+    }
+    if (changes.color !== undefined) {
+      if (!HEX_COLOR_PATTERN.test(changes.color)) {
+        throw new Error('color must be a 6-digit hex color (e.g. #999999)');
+      }
+      update['background.color'] = changes.color;
+    }
+    if (changes.visibleLevels !== undefined) {
+      update['visibility.levels'] = this.resolveLevelIds(sceneId, changes.visibleLevels).filter(
+        (id) => id !== levelId,
+      );
+    }
+    let result: unknown;
+    if (Object.keys(update).length > 1) {
+      [result] = await this.modifyDocument('Level', 'update', {
+        updates: [update],
+        parentUuid: `Scene.${sceneId}`,
+      });
+    }
+    if (changes.initial) {
+      await this.modifyDocument('Scene', 'update', {
+        updates: [{ _id: sceneId, initialLevel: levelId }],
+      });
+    }
+    if (result === undefined && !changes.initial) {
+      throw new Error('Nothing to change: give at least one field');
+    }
+    return result ?? { _id: levelId };
+  }
+
+  /**
+   * Deletes a level. Refuses the scene's last level (a v14 scene needs one
+   * to draw anything) and a level tokens still stand on, unless `force`.
+   */
+  async deleteLevel(
+    sceneId: string,
+    level: string,
+    options: { force?: boolean } = {},
+  ): Promise<string> {
+    this.assertWriteable();
+    this.assertLevelsSupported();
+    const [levelId] = this.resolveLevelIds(sceneId, [level]);
+    const levels = this.listLevels(sceneId);
+    const target = levels.find((l) => l.id === levelId);
+    if (!levelId || !target) {
+      throw new Error(`No level "${level}" on this scene`);
+    }
+    if (levels.length <= 1) {
+      throw new Error("Refusing to delete the scene's only level: a v14 scene needs at least one.");
+    }
+    const scene = this.requireScene(sceneId);
+    const standing = (scene.tokens ?? []).filter(
+      (t) => (t as unknown as Record<string, unknown>).level === levelId,
+    ).length;
+    if (standing > 0 && !options.force) {
+      throw new Error(
+        `${standing} token(s) are on level "${target.name}": move them first (move_token with level), or pass force to delete anyway.`,
+      );
+    }
+    await this.modifyDocument('Level', 'delete', {
+      ids: [levelId],
+      parentUuid: `Scene.${sceneId}`,
+    });
+    return target.name;
+  }
+
   /**
    * Places a decorative Tile on a scene from an image already present under
    * FoundryVTT's `Data` directory. Width/height default to the image's real
@@ -5605,6 +6024,8 @@ export class FoundryClient {
     sceneId: string,
     src: string,
     options: {
+      /** Level ids or names; omitted or empty = every level (FoundryVTT v14). */
+      levels?: string[];
       x?: number;
       y?: number;
       gridCol?: number;
@@ -5677,6 +6098,7 @@ export class FoundryClient {
       hidden: options.hidden ?? false,
     };
 
+    this.applyLevels(sceneId, tileData, options.levels);
     const result = await this.modifyDocument('Tile', 'create', {
       data: [tileData],
       parentUuid: `Scene.${sceneId}`,
@@ -5924,6 +6346,8 @@ export class FoundryClient {
   async createWall(
     sceneId: string,
     options: {
+      /** Level ids or names; omitted or empty = every level (FoundryVTT v14). */
+      levels?: string[];
       x1?: number;
       y1?: number;
       x2?: number;
@@ -5988,6 +6412,7 @@ export class FoundryClient {
 
     const wallData: Record<string, unknown> = { c: [x1, y1, x2, y2], ...preset };
 
+    this.applyLevels(sceneId, wallData, options.levels);
     const result = await this.modifyDocument('Wall', 'create', {
       data: [wallData],
       parentUuid: `Scene.${sceneId}`,
@@ -6131,6 +6556,8 @@ export class FoundryClient {
   async createLight(
     sceneId: string,
     options: {
+      /** Level ids or names; omitted or empty = every level (FoundryVTT v14). */
+      levels?: string[];
       x?: number;
       y?: number;
       gridCol?: number;
@@ -6205,6 +6632,7 @@ export class FoundryClient {
       config: lightConfig,
     };
 
+    this.applyLevels(sceneId, data, options.levels);
     const result = await this.modifyDocument('AmbientLight', 'create', {
       data: [data],
       parentUuid: `Scene.${sceneId}`,
@@ -6330,6 +6758,8 @@ export class FoundryClient {
     sceneId: string,
     path: string,
     options: {
+      /** Level ids or names; omitted or empty = every level (FoundryVTT v14). */
+      levels?: string[];
       x?: number;
       y?: number;
       gridCol?: number;
@@ -6382,6 +6812,7 @@ export class FoundryClient {
       hidden: options.hidden ?? false,
     };
 
+    this.applyLevels(sceneId, data, options.levels);
     const result = await this.modifyDocument('AmbientSound', 'create', {
       data: [data],
       parentUuid: `Scene.${sceneId}`,
@@ -6436,6 +6867,8 @@ export class FoundryClient {
   async createNote(
     sceneId: string,
     options: {
+      /** Level ids or names; omitted or empty = every level (FoundryVTT v14). */
+      levels?: string[];
       entryId?: string;
       pageId?: string;
       x?: number;
@@ -6510,6 +6943,7 @@ export class FoundryClient {
       data.text = options.text;
     }
 
+    this.applyLevels(sceneId, data, options.levels);
     const result = await this.modifyDocument('Note', 'create', {
       data: [data],
       parentUuid: `Scene.${sceneId}`,
@@ -6571,6 +7005,8 @@ export class FoundryClient {
   async createDrawing(
     sceneId: string,
     options: {
+      /** Level ids or names; omitted or empty = every level (FoundryVTT v14). */
+      levels?: string[];
       shape?: 'r' | 'c' | 'e' | 'p';
       x: number;
       y: number;
@@ -6675,6 +7111,7 @@ export class FoundryClient {
       data.text = options.text;
     }
 
+    this.applyLevels(sceneId, data, options.levels);
     const result = await this.modifyDocument('Drawing', 'create', {
       data: [data],
       parentUuid: `Scene.${sceneId}`,
@@ -6878,6 +7315,8 @@ export class FoundryClient {
   async createRegion(
     sceneId: string,
     options: {
+      /** Level ids or names; omitted or empty = every level (FoundryVTT v14). */
+      levels?: string[];
       name: string;
       color?: string;
       visibility?: number;
@@ -6967,6 +7406,7 @@ export class FoundryClient {
       regionData.behaviors = options.behaviors;
     }
 
+    this.applyLevels(sceneId, regionData, options.levels);
     const result = await this.modifyDocument('Region', 'create', {
       data: [regionData],
       parentUuid: `Scene.${sceneId}`,

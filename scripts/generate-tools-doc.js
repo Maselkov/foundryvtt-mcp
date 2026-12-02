@@ -30,7 +30,7 @@ const SECTIONS = [
     groups: ['actorTools', 'actorMutationTools', 'itemTools', 'itemMutationTools', 'effectTools'],
   },
   { title: 'Tokens', groups: ['tokenTools', 'tokenMutationTools'] },
-  { title: 'Scenes', groups: ['sceneTools', 'sceneMutationTools'] },
+  { title: 'Scenes', groups: ['sceneTools', 'sceneMutationTools', 'levelTools', 'levelMutationTools'] },
   {
     title: 'Canvas',
     groups: [

@@ -7,7 +7,44 @@
 import { ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js';
 import type { FoundryClient } from '../../foundry/client.js';
 import { readSceneLighting } from '../../foundry/scene-lighting.js';
+import { levelLines } from './levels.js';
 import { withToolError } from './utils.js';
+
+type SceneRef = ReturnType<FoundryClient['getScenes']>[number] | undefined;
+
+/**
+ * Appends each document's level to its listing line — `level` for a token,
+ * `levels` for everything else (none = every level) — on scenes with more
+ * than one level (FoundryVTT v14). Lines are returned unchanged otherwise.
+ */
+export function withLevels(
+  scene: SceneRef,
+  collection: string,
+  items: ReadonlyArray<{ id: string }>,
+  lines: string[],
+): string[] {
+  const levels = Array.isArray(scene?.levels) ? scene.levels : [];
+  if (levels.length < 2) {
+    return lines;
+  }
+  const names = new Map(levels.map((l) => [l._id, l.name]));
+  const name = (id: unknown) => names.get(String(id)) ?? String(id);
+  const raw = (scene as unknown as Record<string, unknown>)[collection];
+  const docs = new Map(
+    (Array.isArray(raw) ? (raw as Array<Record<string, unknown>>) : []).map((d) => [d._id, d]),
+  );
+  return lines.map((line, i) => {
+    const doc = docs.get(items[i]?.id);
+    if (!doc) {
+      return line;
+    }
+    if (collection === 'tokens') {
+      return typeof doc.level === 'string' ? `${line} — level ${name(doc.level)}` : line;
+    }
+    const on = Array.isArray(doc.levels) ? doc.levels : [];
+    return `${line} — ${on.length === 0 ? 'all levels' : `levels ${on.map(name).join(', ')}`}`;
+  });
+}
 
 /**
  * Handles scene information requests
@@ -40,13 +77,23 @@ export async function handleGetSceneInfo(
 **Padding:** ${scene.padding * 100}%
 **Grid:** ${scene.grid ? `${scene.grid.size}px, distance ${scene.grid.distance}${scene.grid.units ? ` ${scene.grid.units}` : ''}` : 'Unknown'}
 **Global Light:** ${lightLabel}
-**Darkness Level:** ${darknessLabel}
+**Darkness Level:** ${darknessLabel}${sceneLevelsSection(foundryClient, scene._id)}
 
 **Description:** ${scene.description || 'No description available.'}`,
         },
       ],
     };
   });
+}
+
+/** The scene's levels for get_scene_info, when it has more than one (v14). */
+function sceneLevelsSection(foundryClient: FoundryClient, sceneId: string): string {
+  try {
+    const levels = foundryClient.listLevels(sceneId);
+    return levels.length > 1 ? `\n**Levels:**\n${levelLines(levels).join('\n')}` : '';
+  } catch {
+    return '';
+  }
 }
 
 /**
@@ -89,7 +136,7 @@ export async function handleListTiles(args: { sceneId?: string }, foundryClient:
       content: [
         {
           type: 'text',
-          text: `🧱 **Tiles on ${scene?.name ?? sceneId}** (${tiles.length})\n${lines.join('\n')}`,
+          text: `🧱 **Tiles on ${scene?.name ?? sceneId}** (${tiles.length})\n${withLevels(scene, 'tiles', tiles, lines).join('\n')}`,
         },
       ],
     };
@@ -119,7 +166,7 @@ export async function handleListWalls(args: { sceneId?: string }, foundryClient:
       content: [
         {
           type: 'text',
-          text: `🧱 **Walls on ${scene?.name ?? sceneId}** (${walls.length})\n${lines.join('\n')}`,
+          text: `🧱 **Walls on ${scene?.name ?? sceneId}** (${walls.length})\n${withLevels(scene, 'walls', walls, lines).join('\n')}`,
         },
       ],
     };
@@ -156,7 +203,7 @@ export async function handleListTokens(args: { sceneId?: string }, foundryClient
       content: [
         {
           type: 'text',
-          text: `🧍 **Tokens on ${scene?.name ?? sceneId}** (${tokens.length})\n${lines.join('\n')}`,
+          text: `🧍 **Tokens on ${scene?.name ?? sceneId}** (${tokens.length})\n${withLevels(scene, 'tokens', tokens, lines).join('\n')}`,
         },
       ],
     };
@@ -185,7 +232,7 @@ export async function handleListLights(args: { sceneId?: string }, foundryClient
       content: [
         {
           type: 'text',
-          text: `💡 **Ambient Lights on ${scene?.name ?? sceneId}** (${lights.length})\n${lines.join('\n')}`,
+          text: `💡 **Ambient Lights on ${scene?.name ?? sceneId}** (${lights.length})\n${withLevels(scene, 'lights', lights, lines).join('\n')}`,
         },
       ],
     };
@@ -214,7 +261,7 @@ export async function handleListSounds(args: { sceneId?: string }, foundryClient
       content: [
         {
           type: 'text',
-          text: `🔊 **Ambient Sounds on ${scene?.name ?? sceneId}** (${sounds.length})\n${lines.join('\n')}`,
+          text: `🔊 **Ambient Sounds on ${scene?.name ?? sceneId}** (${sounds.length})\n${withLevels(scene, 'sounds', sounds, lines).join('\n')}`,
         },
       ],
     };
@@ -243,7 +290,7 @@ export async function handleListNotes(args: { sceneId?: string }, foundryClient:
       content: [
         {
           type: 'text',
-          text: `📌 **Map Notes on ${scene?.name ?? sceneId}** (${notes.length})\n${lines.join('\n')}`,
+          text: `📌 **Map Notes on ${scene?.name ?? sceneId}** (${notes.length})\n${withLevels(scene, 'notes', notes, lines).join('\n')}`,
         },
       ],
     };
@@ -272,7 +319,7 @@ export async function handleListDrawings(args: { sceneId?: string }, foundryClie
       content: [
         {
           type: 'text',
-          text: `🎨 **Drawings on ${scene?.name ?? sceneId}** (${drawings.length})\n${lines.join('\n')}`,
+          text: `🎨 **Drawings on ${scene?.name ?? sceneId}** (${drawings.length})\n${withLevels(scene, 'drawings', drawings, lines).join('\n')}`,
         },
       ],
     };
@@ -418,7 +465,7 @@ export async function handleListRegions(args: { sceneId?: string }, foundryClien
       content: [
         {
           type: 'text',
-          text: `🌐 **Scene Regions on ${scene?.name ?? sceneId}** (${regions.length})\n${lines.join('\n')}`,
+          text: `🌐 **Scene Regions on ${scene?.name ?? sceneId}** (${regions.length})\n${withLevels(scene, 'regions', regions, lines).join('\n')}`,
         },
       ],
     };
