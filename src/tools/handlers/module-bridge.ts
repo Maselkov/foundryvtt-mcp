@@ -15,6 +15,9 @@ import { withToolError } from './utils.js';
 interface CaptureSceneResult {
   sceneId: string;
   sceneName: string;
+  /** Module 0.8.0+: the level the capture shows (FoundryVTT v14). */
+  levelId?: string | null;
+  levelName?: string | null;
   image: string;
   mimeType: string;
   width: number;
@@ -31,13 +34,18 @@ function isCaptureSceneResult(value: unknown): value is CaptureSceneResult {
 }
 
 /**
- * Handles capturing a screenshot of the current scene, with a grid
- * coordinate overlay for spatial reasoning. Requires the companion Foundry
- * module to be installed, enabled, and connected to the bridge.
+ * Handles capturing a screenshot of a scene, with a grid coordinate overlay
+ * for spatial reasoning. By default the scene the headless GM page views
+ * (the active one); with `sceneId` and/or `level` (FoundryVTT v14) the
+ * module views that scene and level for the capture, on its own client only,
+ * then goes back. Requires the companion Foundry module to be installed,
+ * enabled, and connected to the bridge; choosing a scene or level needs
+ * module 0.8.0 or later.
  */
 export async function handleCaptureScene(
-  _args: Record<string, unknown>,
+  args: { sceneId?: string; level?: string },
   moduleBridge: ModuleBridge | null,
+  foundryClient: FoundryClient,
 ) {
   if (!moduleBridge) {
     throw new McpError(
@@ -45,21 +53,56 @@ export async function handleCaptureScene(
       'The module bridge is disabled. Set FOUNDRY_MODULE_BRIDGE_ENABLED=true and install the companion Foundry module.',
     );
   }
+  for (const key of ['sceneId', 'level'] as const) {
+    if (args[key] !== undefined && (typeof args[key] !== 'string' || !args[key])) {
+      throw new McpError(ErrorCode.InvalidParams, `${key} must be a non-empty string`);
+    }
+  }
 
   return withToolError('capture scene', async () => {
-    const result = await moduleBridge.send('capture_scene', {});
+    const params: { sceneId?: string; levelId?: string } = {};
+    if (args.sceneId) {
+      params.sceneId = args.sceneId;
+    }
+    if (args.level) {
+      const sceneId = args.sceneId ?? foundryClient.getScenes().find((s) => s.active)?._id;
+      if (!sceneId) {
+        throw new McpError(
+          ErrorCode.InvalidRequest,
+          'No active scene and no sceneId given — pass sceneId with level.',
+        );
+      }
+      params.sceneId = sceneId;
+      const [levelId] = foundryClient.resolveLevelIds(sceneId, [args.level]);
+      if (levelId) {
+        params.levelId = levelId;
+      }
+    }
+
+    const result = await moduleBridge.send('capture_scene', params);
     if (!isCaptureSceneResult(result)) {
       throw new McpError(
         ErrorCode.InternalError,
         'Module returned an unexpected capture_scene shape',
       );
     }
+    // A module before 0.8.0 ignores sceneId/levelId and captures its own view.
+    if (
+      (params.sceneId && result.sceneId !== params.sceneId) ||
+      (params.levelId && result.levelId !== params.levelId)
+    ) {
+      throw new McpError(
+        ErrorCode.InvalidRequest,
+        `The companion module (${moduleBridge.describeModuleVersion()}) captured the scene it views instead of the one asked for: choosing a scene or level needs module 0.8.0 or later.`,
+      );
+    }
 
+    const level = result.levelName ? `\n**Level:** ${result.levelName}` : '';
     return {
       content: [
         {
           type: 'text',
-          text: `📷 **Scene Captured: ${result.sceneName}**\n**Dimensions:** ${result.width}x${result.height}`,
+          text: `📷 **Scene Captured: ${result.sceneName}**${level}\n**Dimensions:** ${result.width}x${result.height}`,
         },
         {
           type: 'image',

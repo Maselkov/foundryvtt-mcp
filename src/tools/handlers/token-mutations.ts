@@ -583,6 +583,8 @@ interface TokenMoveRequest {
   sceneId?: string;
   pathfind?: boolean;
   openDoors?: boolean;
+  /** FoundryVTT v14 level id or name to move the token to (not with pathfind). */
+  level?: string;
 }
 
 /**
@@ -647,6 +649,12 @@ export async function handleMoveTokens(
         continue;
       }
       const tokenName = (located.token as TokenActorRef).name ?? move.tokenId;
+      if (move.pathfind && move.level !== undefined) {
+        failed.push(
+          `${tokenName} (${move.tokenId}): pathfind routes within the token's own level — move to another level without pathfind`,
+        );
+        continue;
+      }
       try {
         if (move.pathfind) {
           const pathOptions: { openDoors?: boolean } = {};
@@ -670,8 +678,16 @@ export async function handleMoveTokens(
             `${tokenName} (${move.tokenId}) → (${move.x}, ${move.y}) via ${result.path.length} waypoint(s)${doorsNote}`,
           );
         } else {
-          await foundryClient.moveToken(located.scene._id, move.tokenId, move.x, move.y);
-          succeeded.push(`${tokenName} (${move.tokenId}) → (${move.x}, ${move.y})`);
+          await foundryClient.moveToken(
+            located.scene._id,
+            move.tokenId,
+            move.x,
+            move.y,
+            move.level !== undefined ? { level: move.level } : {},
+          );
+          succeeded.push(
+            `${tokenName} (${move.tokenId}) → (${move.x}, ${move.y})${move.level !== undefined ? `, level ${move.level}` : ''}`,
+          );
         }
       } catch (error) {
         failed.push(

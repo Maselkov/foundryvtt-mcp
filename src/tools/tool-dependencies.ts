@@ -86,6 +86,7 @@ const SOCKET_TOOLS = [
   'update_level',
   'delete_level',
   'create_wall',
+  'create_walls',
   'delete_wall',
   'set_door_state',
   'create_tile',

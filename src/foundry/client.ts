@@ -156,6 +156,91 @@ const FOLDER_DOCUMENT_TYPES = [
  */
 export type WallType = 'wall' | 'door' | 'secretDoor' | 'terrain' | 'invisible' | 'ethereal';
 
+/** One wall segment: pixel endpoints, or grid vertices. */
+export interface WallSegmentInput {
+  /** Level ids or names; omitted or empty = every level (FoundryVTT v14). */
+  levels?: string[];
+  x1?: number;
+  y1?: number;
+  x2?: number;
+  y2?: number;
+  fromCol?: number;
+  fromRow?: number;
+  toCol?: number;
+  toRow?: number;
+  type?: WallType;
+}
+
+/** A create_walls entry: a segment, a cell block's outline, or a vertex path. */
+export interface WallBatchEntry extends WallSegmentInput {
+  /** Outline of the cells col..col+width-1, row..row+height-1: four walls. */
+  rect?: { col: number; row: number; width?: number; height?: number };
+  /** Grid vertices joined in order. */
+  path?: Array<{ col: number; row: number }>;
+  /** With path: also join the last vertex back to the first. */
+  closed?: boolean;
+}
+
+/** Most walls one create_walls call may create. */
+const MAX_BATCH_WALLS = 500;
+
+/** The segments a create_walls entry stands for, in grid vertices or pixels. */
+function expandWallEntry(entry: WallBatchEntry): WallSegmentInput[] {
+  if (!entry || typeof entry !== 'object') {
+    throw new Error('must be an object');
+  }
+  const { rect, path, closed, levels, type } = entry;
+  const shared = {
+    ...(levels !== undefined ? { levels } : {}),
+    ...(type !== undefined ? { type } : {}),
+  };
+  const vertex = (v: unknown, what: string) => {
+    const p = v as { col?: unknown; row?: unknown } | null;
+    if (!p || !Number.isFinite(p.col) || !Number.isFinite(p.row)) {
+      throw new Error(`${what} needs numeric col and row`);
+    }
+    return { col: p.col as number, row: p.row as number };
+  };
+  const join = (points: Array<{ col: number; row: number }>, close: boolean) => {
+    const segments: WallSegmentInput[] = [];
+    const count = close ? points.length : points.length - 1;
+    for (let i = 0; i < count; i++) {
+      const a = points[i] as { col: number; row: number };
+      const b = points[(i + 1) % points.length] as { col: number; row: number };
+      segments.push({ ...shared, fromCol: a.col, fromRow: a.row, toCol: b.col, toRow: b.row });
+    }
+    return segments;
+  };
+  if (rect !== undefined) {
+    if (path !== undefined) {
+      throw new Error('give rect or path, not both');
+    }
+    const { col, row } = vertex(rect, 'rect');
+    const width = rect.width ?? 1;
+    const height = rect.height ?? 1;
+    if (!(Number.isFinite(width) && width > 0 && Number.isFinite(height) && height > 0)) {
+      throw new Error('rect width and height must be positive');
+    }
+    return join(
+      [
+        { col, row },
+        { col: col + width, row },
+        { col: col + width, row: row + height },
+        { col, row: row + height },
+      ],
+      true,
+    );
+  }
+  if (path !== undefined) {
+    if (!Array.isArray(path) || path.length < 2) {
+      throw new Error('path needs at least two vertices');
+    }
+    const points = path.map((v, i) => vertex(v, `path[${i}]`));
+    return join(points, closed === true && points.length > 2);
+  }
+  return [entry];
+}
+
 /**
  * Wall field presets for {@link FoundryClient.createWall}'s `type` option.
  * A plain "wall" sets no fields, relying on Foundry's own Wall schema
@@ -5407,7 +5492,12 @@ export class FoundryClient {
     const tokenH = Number(token.height ?? 1) || 1;
     const openDoors = options.openDoors !== false;
 
-    const wallInfos = extractWallInfos(scene);
+    // Walls on other levels don't block a token on its own level (v14).
+    const tokenLevel = (token as Record<string, unknown>).level;
+    const wallInfos = extractWallInfos(
+      scene,
+      typeof tokenLevel === 'string' ? tokenLevel : undefined,
+    );
     const openableDoors = wallInfos.filter((w) => w.door === 1 && w.ds === 0 && w.move !== 0);
     const impassableWalls = wallInfos.filter((w) => {
       if (w.move === 0) {
@@ -6368,6 +6458,20 @@ export class FoundryClient {
       throw new Error(`Scene not found: ${sceneId}`);
     }
 
+    const wallData = this.buildWallData(sceneId, scene, options);
+    const result = await this.modifyDocument('Wall', 'create', {
+      data: [wallData],
+      parentUuid: `Scene.${sceneId}`,
+    });
+    return result[0];
+  }
+
+  /** Source data for one wall segment: endpoints, type preset and levels. */
+  private buildWallData(
+    sceneId: string,
+    scene: WorldScene,
+    options: WallSegmentInput,
+  ): Record<string, unknown> {
     let x1: number;
     let y1: number;
     let x2: number;
@@ -6411,13 +6515,42 @@ export class FoundryClient {
     }
 
     const wallData: Record<string, unknown> = { c: [x1, y1, x2, y2], ...preset };
-
     this.applyLevels(sceneId, wallData, options.levels);
-    const result = await this.modifyDocument('Wall', 'create', {
-      data: [wallData],
+    return wallData;
+  }
+
+  /**
+   * Creates many walls in one `modifyDocument` request. Each entry is a
+   * segment (as {@link createWall} takes), a `rect` — the closed outline of
+   * a block of cells, e.g. a hard-cover block — or a `path` of grid vertices
+   * joined in order (`closed` joins the last back to the first). Every entry
+   * is checked before anything is sent: one bad entry creates nothing.
+   *
+   * @returns the created wall documents
+   */
+  async createWalls(sceneId: string, entries: WallBatchEntry[]): Promise<unknown[]> {
+    this.assertWriteable();
+    const scene = this.requireScene(sceneId);
+    if (!Array.isArray(entries) || entries.length === 0) {
+      throw new Error('walls must be a non-empty array');
+    }
+    const data: Record<string, unknown>[] = [];
+    entries.forEach((entry, i) => {
+      try {
+        for (const segment of expandWallEntry(entry)) {
+          data.push(this.buildWallData(sceneId, scene, segment));
+        }
+      } catch (error) {
+        throw new Error(`walls[${i}]: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    });
+    if (data.length > MAX_BATCH_WALLS) {
+      throw new Error(`${data.length} walls in one call; the limit is ${MAX_BATCH_WALLS}`);
+    }
+    return this.modifyDocument('Wall', 'create', {
+      data,
       parentUuid: `Scene.${sceneId}`,
     });
-    return result[0];
   }
 
   /**
@@ -7686,8 +7819,19 @@ function extractGridSize(scene: WorldScene): number {
   return typeof size === 'number' && size > 0 ? size : 100;
 }
 
-function extractWallInfos(scene: WorldScene): PathWallInfo[] {
-  const walls = Array.isArray(scene.walls) ? scene.walls : [];
+/**
+ * The scene's walls as pathfinding sees them. With `levelId` (FoundryVTT
+ * v14), only the walls on that level: those whose `levels` include it, or
+ * that name no level (every level).
+ */
+function extractWallInfos(scene: WorldScene, levelId?: string): PathWallInfo[] {
+  const all = Array.isArray(scene.walls) ? scene.walls : [];
+  const walls = levelId
+    ? all.filter((w) => {
+        const levels = (w as Record<string, unknown>).levels;
+        return !Array.isArray(levels) || levels.length === 0 || levels.includes(levelId);
+      })
+    : all;
   return walls.map((w) => {
     const rec = w as Record<string, unknown>;
     return {

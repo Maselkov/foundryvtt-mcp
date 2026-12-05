@@ -17,7 +17,7 @@ const MODULE_ID = 'foundryvtt-mcp-bridge';
 
 /** @type {Record<string, (params: Record<string, unknown>) => Promise<unknown>>} */
 const COMMANDS = {
-  capture_scene: () => captureScene(),
+  capture_scene: (params) => captureScene(params),
   get_document_schema: (params) => getDocumentSchema(params),
   search_compendium_content: (params) => searchCompendiumContent(params),
   get_compendium_document: (params) => getCompendiumDocument(params),

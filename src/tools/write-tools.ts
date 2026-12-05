@@ -33,6 +33,7 @@ export const WRITE_TOOLS: ReadonlySet<string> = new Set([
   'delete_level',
   // wallMutationTools (list_walls is a read)
   'create_wall',
+  'create_walls',
   'delete_wall',
   'set_door_state',
   // tileMutationTools

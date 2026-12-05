@@ -965,6 +965,76 @@ export const wallMutationTools = [
     },
   },
   {
+    name: 'create_walls',
+    description:
+      'Create many walls on a scene in one call. Each entry is a segment (fromCol/fromRow -> toCol/toRow grid vertices, or pixel x1/y1/x2/y2, as create_wall takes), a rect - the closed outline of a block of cells, four walls (e.g. a hard-cover block or a building) - or a path of grid vertices joined in order, with closed to join the last back to the first. type and levels apply per entry. Every entry is checked before anything is sent: one bad entry creates nothing. At most 500 walls per call. Use when: laying out a map - rooms, cover, obstructions - instead of one create_wall call per segment. Do not use when: placing a single wall - create_wall is simpler. ' +
+      WRITE_GATE,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        sceneId: {
+          type: 'string',
+          description: 'The scene to place the walls on',
+        },
+        walls: {
+          type: 'array',
+          minItems: 1,
+          description: 'The walls: each entry is a segment, a rect, or a path',
+          items: {
+            type: 'object',
+            properties: {
+              fromCol: { type: 'number', description: 'Segment: start vertex column' },
+              fromRow: { type: 'number', description: 'Segment: start vertex row' },
+              toCol: { type: 'number', description: 'Segment: end vertex column' },
+              toRow: { type: 'number', description: 'Segment: end vertex row' },
+              x1: { type: 'number', description: 'Segment: start x in pixels' },
+              y1: { type: 'number', description: 'Segment: start y in pixels' },
+              x2: { type: 'number', description: 'Segment: end x in pixels' },
+              y2: { type: 'number', description: 'Segment: end y in pixels' },
+              rect: {
+                type: 'object',
+                description:
+                  'Outline of the cells col..col+width-1, row..row+height-1 (width/height default 1)',
+                properties: {
+                  col: { type: 'number' },
+                  row: { type: 'number' },
+                  width: { type: 'number' },
+                  height: { type: 'number' },
+                },
+                required: ['col', 'row'],
+              },
+              path: {
+                type: 'array',
+                description: 'Grid vertices {col, row} joined in order (at least two)',
+                items: {
+                  type: 'object',
+                  properties: { col: { type: 'number' }, row: { type: 'number' } },
+                  required: ['col', 'row'],
+                },
+              },
+              closed: {
+                type: 'boolean',
+                description: 'With path: also join the last vertex back to the first',
+              },
+              type: {
+                type: 'string',
+                enum: ['wall', 'door', 'secretDoor', 'terrain', 'invisible', 'ethereal'],
+                description: 'Wall nature (default "wall"), as create_wall takes',
+              },
+              levels: {
+                type: 'array',
+                items: { type: 'string' },
+                description:
+                  'FoundryVTT v14 scene levels, by id or name (see list_levels). Omitted or empty = every level.',
+              },
+            },
+          },
+        },
+      },
+      required: ['sceneId', 'walls'],
+    },
+  },
+  {
     name: 'delete_wall',
     description:
       'Remove a Wall from a scene. Use when: undoing a placement mistake, or opening up a room by removing a wall segment entirely (as opposed to opening a door - use set_door_state to keep the wall and just toggle it). Do not use when: you want to remove a tile or token instead - this only affects Wall documents. ' +
@@ -2162,6 +2232,11 @@ export const tokenMutationTools = [
                   'When pathfind is true, whether to open closed doors blocking the route (default true)',
                 default: true,
               },
+              level: {
+                type: 'string',
+                description:
+                  "FoundryVTT v14: also move the token to this scene level (id or name, see list_levels); it stands on that level's floor. Not with pathfind, which routes within the token's own level.",
+              },
             },
             required: ['tokenId', 'x', 'y'],
           },
@@ -2969,10 +3044,20 @@ export const moduleBridgeTools = [
   {
     name: 'capture_scene',
     description:
-      "Screenshot the active scene as seen on the GM's canvas, with a grid coordinate overlay (column,row per cell) burned in for spatial reasoning. Requires the companion Foundry module to be installed, enabled, and connected - fails with a clear error otherwise. Use when: you need to see the current map layout, token positions, or lighting to reason about it. Do not use when: you just need scene metadata (dimensions, darkness) - use get_scene_info, which needs no module.",
+      "Screenshot a scene as seen on the GM's canvas, with a grid coordinate overlay (column,row per cell) burned in for spatial reasoning. By default the active scene; give sceneId and/or level (FoundryVTT v14) to capture another scene or floor - only the connector's own hidden GM view switches for the capture, players are not moved (needs companion module 0.8.0 or later). Requires the companion Foundry module to be installed, enabled, and connected - fails with a clear error otherwise. Use when: you need to see a map layout, token positions, or lighting to reason about it. Do not use when: you just need scene metadata (dimensions, darkness) - use get_scene_info, which needs no module.",
     inputSchema: {
       type: 'object',
-      properties: {},
+      properties: {
+        sceneId: {
+          type: 'string',
+          description: 'Optional scene to capture; defaults to the active scene',
+        },
+        level: {
+          type: 'string',
+          description:
+            'FoundryVTT v14: the level to capture, by id or name (see list_levels); defaults to the level the GM view shows',
+        },
+      },
     },
   },
   {

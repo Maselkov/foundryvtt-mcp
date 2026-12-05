@@ -631,8 +631,36 @@ describe('Token mutation handlers', () => {
       expect(result.content[0].text).toContain('Tokens Moved** (2/2)');
       expect(result.content[0].text).toContain('Fighter');
       expect(result.content[0].text).toContain('Rogue');
-      expect(client.moveToken).toHaveBeenCalledWith(SCENE_ID, 'aaaaaaaaaaaaaaaa', 100, 200);
-      expect(client.moveToken).toHaveBeenCalledWith(SCENE_ID, 'bbbbbbbbbbbbbbbb', 300, 400);
+      expect(client.moveToken).toHaveBeenCalledWith(SCENE_ID, 'aaaaaaaaaaaaaaaa', 100, 200, {});
+      expect(client.moveToken).toHaveBeenCalledWith(SCENE_ID, 'bbbbbbbbbbbbbbbb', 300, 400, {});
+    });
+
+    it('moves a token to another level, and refuses level with pathfind', async () => {
+      const tokenA = { _id: 'aaaaaaaaaaaaaaaa', name: 'Fighter' };
+      const tokenB = { _id: 'bbbbbbbbbbbbbbbb', name: 'Rogue' };
+      const client = createMoveTokensClient({
+        located: {
+          aaaaaaaaaaaaaaaa: { scene: makeScene(tokenA), token: tokenA },
+          bbbbbbbbbbbbbbbb: { scene: makeScene(tokenB), token: tokenB },
+        },
+      });
+
+      const result = await handleMoveTokens(
+        {
+          moves: [
+            { tokenId: 'aaaaaaaaaaaaaaaa', x: 100, y: 200, level: 'Upper' },
+            { tokenId: 'bbbbbbbbbbbbbbbb', x: 300, y: 400, level: 'Upper', pathfind: true },
+          ],
+        },
+        client,
+      );
+
+      expect(client.moveToken).toHaveBeenCalledWith(SCENE_ID, 'aaaaaaaaaaaaaaaa', 100, 200, {
+        level: 'Upper',
+      });
+      expect(client.moveToken).toHaveBeenCalledTimes(1);
+      expect(result.content[0].text).toContain('Tokens Moved** (1/2)');
+      expect(result.content[0].text).toContain("routes within the token's own level");
     });
 
     it('reports an unknown token as a per-item failure without losing the rest', async () => {

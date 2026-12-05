@@ -125,6 +125,7 @@ const ARGS: Record<string, Record<string, unknown>> = {
   set_scene_weather: { sceneId: SCENE, weather: 'rain' },
   reset_fog: { sceneId: SCENE },
   create_wall: { sceneId: SCENE, c: [0, 0, 100, 100] },
+  create_walls: { sceneId: SCENE, walls: [{ rect: { col: 1, row: 1 } }] },
   delete_wall: { sceneId: SCENE, wallId: WALL },
   set_door_state: { sceneId: SCENE, wallId: WALL, state: 1 },
   create_tile: { sceneId: SCENE, src: 'tiles/a.png', x: 0, y: 0, width: 100, height: 100 },

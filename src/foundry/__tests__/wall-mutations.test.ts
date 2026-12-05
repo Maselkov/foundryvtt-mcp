@@ -318,6 +318,70 @@ describe('FoundryClient wall creation', () => {
     });
   });
 
+  describe('createWalls', () => {
+    /** The `c` endpoints of every wall in the one create request. */
+    function sentSegments(socket: MockSocket) {
+      const calls = socket.emit.mock.calls.filter(([event]) => event === 'modifyDocument');
+      expect(calls).toHaveLength(1);
+      const data = (calls[0]?.[1] as { operation: { data: Array<{ c: number[] }> } }).operation
+        .data;
+      return data.map((w) => w.c);
+    }
+
+    it('outlines a rect of cells with four walls', async () => {
+      const { client, socket, queueModifyResponse } = await connectClient();
+      queueModifyResponse([{}, {}, {}, {}]);
+      await client.createWalls(SCENE_ID, [{ rect: { col: 2, row: 3, width: 2, height: 1 } }]);
+      expect(sentSegments(socket)).toEqual([
+        [200, 300, 400, 300],
+        [400, 300, 400, 400],
+        [400, 400, 200, 400],
+        [200, 400, 200, 300],
+      ]);
+    });
+
+    it('joins a path, closing it on request, and mixes in plain segments', async () => {
+      const { client, socket } = await connectClient();
+      await client.createWalls(SCENE_ID, [
+        {
+          path: [
+            { col: 0, row: 0 },
+            { col: 1, row: 0 },
+            { col: 1, row: 1 },
+          ],
+          closed: true,
+        },
+        {
+          path: [
+            { col: 5, row: 5 },
+            { col: 6, row: 5 },
+          ],
+        },
+        { fromCol: 8, fromRow: 0, toCol: 8, toRow: 2, type: 'door' },
+      ]);
+      expect(sentSegments(socket)).toEqual([
+        [0, 0, 100, 0],
+        [100, 0, 100, 100],
+        [100, 100, 0, 0],
+        [500, 500, 600, 500],
+        [800, 0, 800, 200],
+      ]);
+    });
+
+    it('sends nothing when one entry is bad, naming it', async () => {
+      const { client, socket } = await connectClient();
+      await expect(
+        client.createWalls(SCENE_ID, [
+          { rect: { col: 0, row: 0 } },
+          { path: [{ col: 0, row: 0 }] },
+        ]),
+      ).rejects.toThrow(/walls\[1\]: path needs at least two vertices/);
+      expect(socket.emit.mock.calls.filter(([event]) => event === 'modifyDocument')).toHaveLength(
+        0,
+      );
+    });
+  });
+
   describe('deleteWall / listWalls', () => {
     it('lists walls from the cached scene', async () => {
       const { client } = await connectClient();

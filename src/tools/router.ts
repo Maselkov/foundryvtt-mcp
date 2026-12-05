@@ -150,6 +150,7 @@ import {
 import { handleGetUsers, handleSetUserRole } from './handlers/users.js';
 import {
   handleCreateWall,
+  handleCreateWalls,
   handleDeleteWall,
   handleSetDoorState,
 } from './handlers/wall-mutations.js';
@@ -481,6 +482,11 @@ export async function routeToolRequest(
           toRow?: number;
           type?: WallType;
         },
+        foundryClient,
+      );
+    case 'create_walls':
+      return handleCreateWalls(
+        args as unknown as Parameters<typeof handleCreateWalls>[0],
         foundryClient,
       );
     case 'delete_wall':
@@ -971,7 +977,11 @@ export async function routeToolRequest(
 
     // Module-bridge tools (canvas-only; require the companion Foundry module)
     case 'capture_scene':
-      return handleCaptureScene(args, moduleBridge);
+      return handleCaptureScene(
+        args as { sceneId?: string; level?: string },
+        moduleBridge,
+        foundryClient,
+      );
     case 'get_document_schema':
       if (!('documentType' in args) || typeof args.documentType !== 'string') {
         throw new Error('Missing required parameter: documentType');

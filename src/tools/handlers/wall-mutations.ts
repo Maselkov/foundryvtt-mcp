@@ -9,7 +9,7 @@
  */
 
 import { ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js';
-import type { FoundryClient, WallType } from '../../foundry/client.js';
+import type { FoundryClient, WallBatchEntry, WallType } from '../../foundry/client.js';
 import { withToolError } from './utils.js';
 
 const DOOR_STATE_NAMES: Record<0 | 1 | 2, string> = { 0: 'closed', 1: 'open', 2: 'locked' };
@@ -135,6 +135,40 @@ export async function handleDeleteWall(
         {
           type: 'text',
           text: `🗑️ **Wall Removed**\n**ID:** ${wallId}`,
+        },
+      ],
+    };
+  });
+}
+
+/**
+ * Handles creating many walls in one call: segments, cell-block outlines
+ * (`rect`) and vertex paths, all sent in a single request.
+ */
+export async function handleCreateWalls(
+  args: { sceneId: string; walls: WallBatchEntry[] },
+  foundryClient: FoundryClient,
+) {
+  const { sceneId, walls } = args;
+  if (!sceneId || typeof sceneId !== 'string') {
+    throw new McpError(ErrorCode.InvalidParams, 'sceneId is required and must be a string');
+  }
+  if (!Array.isArray(walls) || walls.length === 0) {
+    throw new McpError(ErrorCode.InvalidParams, 'walls is required and must be a non-empty array');
+  }
+
+  return withToolError('create walls', async () => {
+    const created = (await foundryClient.createWalls(sceneId, walls)) as Array<{
+      _id?: string;
+      door?: number;
+    }>;
+    const doors = created.filter((w) => w.door === 1 || w.door === 2).length;
+    const scene = foundryClient.getScenes().find((s) => s._id === sceneId);
+    return {
+      content: [
+        {
+          type: 'text',
+          text: `🧱 **Walls Placed:** ${created.length} from ${walls.length} entr${walls.length === 1 ? 'y' : 'ies'}${doors ? ` (${doors} door${doors === 1 ? '' : 's'})` : ''}\n**Scene:** ${scene?.name ?? sceneId} (${sceneId})\n**IDs:** ${created.map((w) => w._id ?? '?').join(', ')}`,
         },
       ],
     };

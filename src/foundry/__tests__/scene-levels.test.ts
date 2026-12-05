@@ -274,6 +274,30 @@ describe('FoundryClient scene levels', () => {
     });
   });
 
+  describe('pathfinding', () => {
+    /** A wall across the whole scene at x=300, on the given levels. */
+    async function withBarrier(levels: string[]) {
+      const harness = await connectClient();
+      const scene = harness.client.getScenes().find((sc) => sc._id === SCENE_ID);
+      scene?.walls?.push({ _id: 'wallBarrierAAAAA', c: [300, -100, 300, 1100], levels });
+      return harness;
+    }
+
+    it("ignores walls on other levels than the token's", async () => {
+      const { client } = await withBarrier([UPPER]);
+      const result = await client.moveTokenPathfind(SCENE_ID, 'tokenAAAAAAAAAAA', 500, 0);
+      expect(result.path).toEqual([{ x: 500, y: 0 }]); // straight through
+    });
+
+    it("routes around walls on the token's level and walls on every level", async () => {
+      for (const levels of [[GROUND], []]) {
+        const { client } = await withBarrier(levels);
+        const result = await client.moveTokenPathfind(SCENE_ID, 'tokenAAAAAAAAAAA', 500, 0);
+        expect(result.path.length, JSON.stringify(levels)).toBeGreaterThan(1);
+      }
+    });
+  });
+
   describe('createLevel / updateLevel / deleteLevel', () => {
     it('stacks a new level on the highest one by default', async () => {
       const { client, socket } = await connectClient();
