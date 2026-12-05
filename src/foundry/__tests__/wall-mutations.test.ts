@@ -323,9 +323,8 @@ describe('FoundryClient wall creation', () => {
     function sentSegments(socket: MockSocket) {
       const calls = socket.emit.mock.calls.filter(([event]) => event === 'modifyDocument');
       expect(calls).toHaveLength(1);
-      const data = (calls[0]?.[1] as { operation: { data: Array<{ c: number[] }> } }).operation
-        .data;
-      return data.map((w) => w.c);
+      const payload = calls[0]?.[1] as { operation: { data: Array<{ c: number[] }> } };
+      return payload.operation.data.map((w) => w.c);
     }
 
     it('outlines a rect of cells with four walls', async () => {

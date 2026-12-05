@@ -1295,12 +1295,15 @@ Parameters:
 
 ### `capture_scene`
 
-Screenshot a scene as seen on the GM's canvas, with a grid coordinate overlay (column,row per cell) burned in for spatial reasoning. By default the active scene; give sceneId and/or level (FoundryVTT v14) to capture another scene or floor - only the connector's own hidden GM view switches for the capture, players are not moved (needs companion module 0.8.0 or later). Requires the companion Foundry module to be installed, enabled, and connected - fails with a clear error otherwise. Use when: you need to see a map layout, token positions, or lighting to reason about it. Do not use when: you just need scene metadata (dimensions, darkness) - use get_scene_info, which needs no module.
+Screenshot a scene as seen on the GM's canvas, with a grid coordinate overlay (column,row per cell) burned in for spatial reasoning. By default the active scene; give sceneId and/or level (FoundryVTT v14) to capture another scene or floor - only the connector's own hidden GM view switches for the capture, players are not moved (needs companion module 0.8.0 or later). Framing (module 0.9.0+): with no area/center/zoom the whole scene is fitted; area fits a block of cells, center/zoom pan and zoom. The reply says which columns and rows are in frame; on large scenes labels may skip cells, so frame an area to read them all. Requires the companion Foundry module to be installed, enabled, and connected - fails with a clear error otherwise. Use when: you need to see a map layout, token positions, or lighting to reason about it. Do not use when: you just need scene metadata (dimensions, darkness) - use get_scene_info, which needs no module.
 
 Parameters:
 
 - `sceneId` (string, optional) — Optional scene to capture; defaults to the active scene
 - `level` (string, optional) — FoundryVTT v14: the level to capture, by id or name (see list_levels); defaults to the level the GM view shows
+- `area` (object, optional) — Frame this block of cells (col..col+width-1, row..row+height-1), zoomed to fill the image. Use instead of center/zoom.
+- `center` (object, optional) — Centre the image on this cell (default: the scene centre)
+- `zoom` (number, optional) — Canvas zoom: 1 = one scene pixel per image pixel, 0.5 = half. Default with center: Foundry's default zoom. Clamped to Foundry's limits.
 
 ### `get_document_schema`
 

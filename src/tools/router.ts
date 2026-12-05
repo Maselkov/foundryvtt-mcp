@@ -80,6 +80,7 @@ import {
   handleUpdateLevel,
 } from './handlers/levels.js';
 import {
+  type CaptureSceneArgs,
   handleCaptureScene,
   handleGetActorStats,
   handleGetDocumentSchema,
@@ -977,11 +978,7 @@ export async function routeToolRequest(
 
     // Module-bridge tools (canvas-only; require the companion Foundry module)
     case 'capture_scene':
-      return handleCaptureScene(
-        args as { sceneId?: string; level?: string },
-        moduleBridge,
-        foundryClient,
-      );
+      return handleCaptureScene(args as CaptureSceneArgs, moduleBridge, foundryClient);
     case 'get_document_schema':
       if (!('documentType' in args) || typeof args.documentType !== 'string') {
         throw new Error('Missing required parameter: documentType');

@@ -22,6 +22,46 @@ interface CaptureSceneResult {
   mimeType: string;
   width: number;
   height: number;
+  /** Module 0.9.0+: the canvas view the capture was taken at. */
+  view?: { x: number; y: number; zoom: number; requestedZoom: number };
+  /** Module 0.9.0+: the scene cells in frame, inclusive. */
+  cells?: { fromCol: number; fromRow: number; toCol: number; toRow: number };
+  /** Module 0.9.0+: labels are on every labelStep-th column and row. */
+  labelStep?: number;
+}
+
+export interface CaptureSceneArgs {
+  sceneId?: string;
+  level?: string;
+  area?: { col: number; row: number; width?: number; height?: number };
+  center?: { col: number; row: number };
+  zoom?: number;
+}
+
+function checkCells(
+  value: unknown,
+  name: string,
+  required: readonly string[],
+  optional: readonly string[],
+): Record<string, number> {
+  if (!isRecord(value)) {
+    throw new McpError(ErrorCode.InvalidParams, `${name} must be an object`);
+  }
+  const out: Record<string, number> = {};
+  for (const key of [...required, ...optional]) {
+    const v = value[key];
+    if (v === undefined && optional.includes(key)) {
+      continue;
+    }
+    if (typeof v !== 'number' || !Number.isFinite(v)) {
+      throw new McpError(ErrorCode.InvalidParams, `${name}.${key} must be a number`);
+    }
+    if ((key === 'width' || key === 'height') && v <= 0) {
+      throw new McpError(ErrorCode.InvalidParams, `${name}.${key} must be greater than 0`);
+    }
+    out[key] = v;
+  }
+  return out;
 }
 
 function isCaptureSceneResult(value: unknown): value is CaptureSceneResult {
@@ -43,7 +83,7 @@ function isCaptureSceneResult(value: unknown): value is CaptureSceneResult {
  * module 0.8.0 or later.
  */
 export async function handleCaptureScene(
-  args: { sceneId?: string; level?: string },
+  args: CaptureSceneArgs,
   moduleBridge: ModuleBridge | null,
   foundryClient: FoundryClient,
 ) {
@@ -58,9 +98,30 @@ export async function handleCaptureScene(
       throw new McpError(ErrorCode.InvalidParams, `${key} must be a non-empty string`);
     }
   }
+  const framing: Record<string, unknown> = {};
+  if (args.area !== undefined) {
+    if (args.center !== undefined || args.zoom !== undefined) {
+      throw new McpError(
+        ErrorCode.InvalidParams,
+        'Give either area, or center and/or zoom - not both',
+      );
+    }
+    framing.area = checkCells(args.area, 'area', ['col', 'row'], ['width', 'height']);
+  }
+  if (args.center !== undefined) {
+    framing.center = checkCells(args.center, 'center', ['col', 'row'], []);
+  }
+  if (args.zoom !== undefined) {
+    if (typeof args.zoom !== 'number' || !Number.isFinite(args.zoom) || args.zoom <= 0) {
+      throw new McpError(ErrorCode.InvalidParams, 'zoom must be a number greater than 0');
+    }
+    framing.zoom = args.zoom;
+  }
 
   return withToolError('capture scene', async () => {
-    const params: { sceneId?: string; levelId?: string } = {};
+    const params: { sceneId?: string; levelId?: string } & Record<string, unknown> = {
+      ...framing,
+    };
     if (args.sceneId) {
       params.sceneId = args.sceneId;
     }
@@ -97,12 +158,44 @@ export async function handleCaptureScene(
       );
     }
 
-    const level = result.levelName ? `\n**Level:** ${result.levelName}` : '';
+    // A module before 0.9.0 ignores framing and keeps whatever view it had.
+    if (Object.keys(framing).length > 0 && !result.cells) {
+      throw new McpError(
+        ErrorCode.InvalidRequest,
+        `The companion module (${moduleBridge.describeModuleVersion()}) ignored the framing: area, center and zoom need module 0.9.0 or later.`,
+      );
+    }
+
+    const lines = [`📷 **Scene Captured: ${result.sceneName}**`];
+    // Every v14 scene has a level; name it only when there is a choice.
+    const levelCount =
+      foundryClient.getScenes().find((s) => s._id === result.sceneId)?.levels?.length ?? 2;
+    if (result.levelName && levelCount > 1) {
+      lines.push(`**Level:** ${result.levelName}`);
+    }
+    lines.push(`**Dimensions:** ${result.width}x${result.height}`);
+    if (result.cells) {
+      const c = result.cells;
+      lines.push(`**In frame:** columns ${c.fromCol}-${c.toCol}, rows ${c.fromRow}-${c.toRow}`);
+    }
+    if (result.view) {
+      const zoom = result.view.zoom;
+      let note = `**Zoom:** ${Number(zoom.toFixed(3))}`;
+      if (Math.abs(zoom - result.view.requestedZoom) > 0.02 * result.view.requestedZoom) {
+        note += ` (asked ${Number(result.view.requestedZoom.toFixed(3))}; Foundry's zoom limits apply)`;
+      }
+      lines.push(note);
+    }
+    if (result.labelStep && result.labelStep > 1) {
+      lines.push(
+        `Grid labels mark one cell in each ${result.labelStep}x${result.labelStep} block - frame a smaller area to label every cell.`,
+      );
+    }
     return {
       content: [
         {
           type: 'text',
-          text: `📷 **Scene Captured: ${result.sceneName}**${level}\n**Dimensions:** ${result.width}x${result.height}`,
+          text: lines.join('\n'),
         },
         {
           type: 'image',

@@ -16,10 +16,30 @@ const TEXT_ALPHA = 0.65;
 const STROKE_RATIO = 0.15;
 const MIN_STROKE = 2;
 
-function addGridOverlay() {
+/** Smallest on-screen size, in pixels, of a grid label, and of the gap a label needs. */
+const MIN_LABEL_PX = 13;
+const MIN_LABEL_CELL_PX = 40;
+/** Share of the image an `area` or the whole scene fills when framed. */
+const FIT_MARGIN = 0.96;
+
+/**
+ * Draws grid lines and `col,row` labels over the cells in `visible`. When
+ * cells are too small on screen to hold a label each, only every `step`-th
+ * column and row is labelled, and labels grow so they stay readable.
+ *
+ * @param {{fromCol: number, fromRow: number, toCol: number, toRow: number}} visible
+ * @param {number} scale - the canvas zoom the capture is taken at
+ * @returns {{overlay: PIXI.Container, step: number}}
+ */
+function addGridOverlay(visible, scale) {
   const gridSize = canvas.scene.grid.size;
   const dims = canvas.scene.dimensions;
-  const fontSize = Math.round(gridSize * FONT_SIZE_RATIO);
+  const cellPx = gridSize * scale;
+  const step = Math.max(1, Math.ceil(MIN_LABEL_CELL_PX / cellPx));
+  const fontSize = Math.min(
+    Math.max(Math.round(gridSize * FONT_SIZE_RATIO), Math.ceil(MIN_LABEL_PX / scale)),
+    Math.round(gridSize * step * 0.3),
+  );
   const padding = Math.round(gridSize * PADDING_RATIO);
 
   const overlay = new PIXI.Container();
@@ -31,7 +51,7 @@ function addGridOverlay() {
   const endGY = Math.ceil((dims.sceneY + dims.sceneHeight) / gridSize);
 
   const lines = new PIXI.Graphics();
-  lines.lineStyle(1, 0xffffff, LINE_ALPHA);
+  lines.lineStyle(1 / Math.min(scale, 1), 0xffffff, LINE_ALPHA);
   for (let gx = startGX; gx <= endGX; gx++) {
     const x = gx * gridSize;
     lines.moveTo(x, dims.sceneY);
@@ -53,8 +73,14 @@ function addGridOverlay() {
     letterSpacing: 0,
   });
 
-  for (let gx = startGX; gx < endGX; gx++) {
-    for (let gy = startGY; gy < endGY; gy++) {
+  const fromCol = Math.max(startGX, visible.fromCol);
+  const fromRow = Math.max(startGY, visible.fromRow);
+  const toCol = Math.min(endGX - 1, visible.toCol);
+  const toRow = Math.min(endGY - 1, visible.toRow);
+  for (let gx = fromCol; gx <= toCol; gx++) {
+    if (gx % step !== 0) continue;
+    for (let gy = fromRow; gy <= toRow; gy++) {
+      if (gy % step !== 0) continue;
       const text = new PIXI.Text(`${gx},${gy}`, style);
       text.x = gx * gridSize + padding;
       text.y = gy * gridSize + padding;
@@ -64,10 +90,99 @@ function addGridOverlay() {
   }
 
   canvas.stage.addChild(overlay);
-  return overlay;
+  return { overlay, step };
 }
 
-function removeGridOverlay(overlay) {
+function finiteNumber(value, name) {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    throw new Error(`${name} must be a number`);
+  }
+  return value;
+}
+
+/**
+ * The view (canvas pivot and zoom) a capture asks for:
+ * - `area` {col, row, width?, height?}: fit that block of cells;
+ * - `center` {col, row} and/or `zoom`: centre on that cell (default: the
+ *   scene's centre) at that zoom (default: Foundry's default zoom);
+ * - neither: fit the whole scene.
+ *
+ * @returns {{x: number, y: number, scale: number}}
+ */
+function requestedView(params) {
+  const dims = canvas.dimensions;
+  const g = dims.size;
+  const W = window.innerWidth;
+  const H = window.innerHeight;
+  const area = params.area;
+  const center = params.center;
+  const zoom = finiteNumber(params.zoom, 'zoom');
+  if (zoom !== undefined && zoom <= 0) {
+    throw new Error('zoom must be greater than 0');
+  }
+
+  if (area && typeof area === 'object') {
+    const col = finiteNumber(area.col, 'area.col') ?? 0;
+    const row = finiteNumber(area.row, 'area.row') ?? 0;
+    const width = finiteNumber(area.width, 'area.width') ?? 1;
+    const height = finiteNumber(area.height, 'area.height') ?? 1;
+    if (width <= 0 || height <= 0) {
+      throw new Error('area width and height must be greater than 0');
+    }
+    return {
+      x: (col + width / 2) * g,
+      y: (row + height / 2) * g,
+      scale: FIT_MARGIN * Math.min(W / (width * g), H / (height * g)),
+    };
+  }
+
+  if ((center && typeof center === 'object') || zoom !== undefined) {
+    const hasCenter = center && typeof center === 'object';
+    const col = hasCenter ? finiteNumber(center.col, 'center.col') : undefined;
+    const row = hasCenter ? finiteNumber(center.row, 'center.row') : undefined;
+    return {
+      x: col !== undefined ? (col + 0.5) * g : dims.sceneX + dims.sceneWidth / 2,
+      y: row !== undefined ? (row + 0.5) * g : dims.sceneY + dims.sceneHeight / 2,
+      scale: zoom ?? dims.scale.default,
+    };
+  }
+
+  return {
+    x: dims.sceneX + dims.sceneWidth / 2,
+    y: dims.sceneY + dims.sceneHeight / 2,
+    scale: FIT_MARGIN * Math.min(W / dims.sceneWidth, H / dims.sceneHeight),
+  };
+}
+
+/** The grid cells the current view shows, at least partly. */
+function visibleCells() {
+  const g = canvas.dimensions.size;
+  const scale = canvas.stage.scale.x;
+  const halfW = window.innerWidth / (2 * scale);
+  const halfH = window.innerHeight / (2 * scale);
+  const { x, y } = canvas.stage.pivot;
+  return {
+    fromCol: Math.floor((x - halfW) / g),
+    fromRow: Math.floor((y - halfH) / g),
+    toCol: Math.ceil((x + halfW) / g) - 1,
+    toRow: Math.ceil((y + halfH) / g) - 1,
+  };
+}
+
+/** Clips a cell range to the scene's own cells (not its padding). */
+function clipToScene(cells) {
+  const g = canvas.dimensions.size;
+  const d = canvas.dimensions;
+  return {
+    fromCol: Math.max(cells.fromCol, Math.floor(d.sceneX / g)),
+    fromRow: Math.max(cells.fromRow, Math.floor(d.sceneY / g)),
+    toCol: Math.min(cells.toCol, Math.ceil((d.sceneX + d.sceneWidth) / g) - 1),
+    toRow: Math.min(cells.toRow, Math.ceil((d.sceneY + d.sceneHeight) / g) - 1),
+  };
+}
+
+function removeGridOverlay({ overlay }) {
   canvas.stage.removeChild(overlay);
   overlay.destroy({ children: true });
 }
@@ -131,25 +246,37 @@ async function viewForCapture(params) {
 }
 
 /**
- * @param {{sceneId?: unknown, levelId?: unknown}} [params] - scene and level
- *   (v14) to capture; default: whatever this client views
- * @returns {Promise<{sceneId: string, sceneName: string, levelId: string | null, levelName: string | null, image: string, mimeType: string, width: number, height: number}>}
+ * @param {{sceneId?: unknown, levelId?: unknown, area?: unknown, center?: unknown, zoom?: unknown}} [params]
+ *   scene and level (v14) to capture, default whatever this client views;
+ *   framing (see requestedView), default the whole scene
+ * @returns {Promise<{sceneId: string, sceneName: string, levelId: string | null, levelName: string | null, image: string, mimeType: string, width: number, height: number, view: {x: number, y: number, zoom: number, requestedZoom: number}, cells: {fromCol: number, fromRow: number, toCol: number, toRow: number}, labelStep: number}>}
  */
 export async function captureScene(params = {}) {
   if (!canvas?.ready || !canvas.scene) {
     throw new Error('Canvas not ready');
   }
 
+  const before = {
+    sceneId: canvas.scene.id,
+    x: canvas.stage.pivot.x,
+    y: canvas.stage.pivot.y,
+    scale: canvas.stage.scale.x,
+  };
   const restore = await viewForCapture(params);
   try {
-    const overlay = addGridOverlay();
+    const target = requestedView(params);
+    canvas.pan(target);
+    await settleFrames();
+    const scale = canvas.stage.scale.x;
+    const cells = clipToScene(visibleCells());
+
+    const grid = addGridOverlay(cells, scale);
     canvas.app.renderer.render(canvas.stage);
     const view = canvas.app.view;
     const dataUrl = view.toDataURL(MIME_TYPE, QUALITY);
     const image = dataUrl.replace(BASE64_PREFIX_PATTERN, '');
 
-    removeGridOverlay(overlay);
-    canvas.app.renderer.render(canvas.stage);
+    removeGridOverlay(grid);
 
     return {
       sceneId: canvas.scene.id,
@@ -160,8 +287,20 @@ export async function captureScene(params = {}) {
       mimeType: MIME_TYPE,
       width: view.width,
       height: view.height,
+      view: {
+        x: canvas.stage.pivot.x,
+        y: canvas.stage.pivot.y,
+        zoom: scale,
+        requestedZoom: target.scale,
+      },
+      cells,
+      labelStep: grid.step,
     };
   } finally {
     await restore();
+    if (canvas.scene?.id === before.sceneId) {
+      canvas.pan({ x: before.x, y: before.y, scale: before.scale });
+    }
+    canvas.app.renderer.render(canvas.stage);
   }
 }
