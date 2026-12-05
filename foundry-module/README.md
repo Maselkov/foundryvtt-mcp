@@ -27,7 +27,7 @@ Requires FoundryVTT 13 or later (verified on 14).
 2. Paste the manifest URL into the **Manifest URL** field and click **Install**:
 
    ```
-   https://raw.githubusercontent.com/G33ks/foundryvtt-mcp/main/foundry-module/module.json
+   https://raw.githubusercontent.com/Maselkov/foundryvtt-mcp/main/foundry-module/module.json
    ```
 
 3. Launch your FoundryVTT world.
@@ -84,7 +84,7 @@ In FoundryVTT under **Configure Settings** → **Module Settings** → **Foundry
 
 The module is released on its own tags, `bridge-vX.Y.Z`, independent of the server's `foundryvtt-mcp-vX.Y.Z` releases:
 
-1. Bump `version` in `module.json` and set `download` to `https://github.com/G33ks/foundryvtt-mcp/releases/download/bridge-vX.Y.Z/foundryvtt-mcp-bridge.zip`. Keep `manifest` on the stable URL above; never point anything at `releases/latest`.
+1. Bump `version` in `module.json` and set `download` to `https://github.com/Maselkov/foundryvtt-mcp/releases/download/bridge-vX.Y.Z/foundryvtt-mcp-bridge.zip`. Keep `manifest` on the stable URL above; never point anything at `releases/latest`.
 2. Optionally test a pre-release first: tag `bridge-vX.Y.Z-rc.N` and install it with the `module.json` attached to its release.
 3. Merge to `main`, then tag `bridge-vX.Y.Z` on `main` and push the tag.
 
@@ -94,7 +94,7 @@ If the workflow cannot run, build the same attachments locally and create the re
 
 ```bash
 npm run bridge:package -- --tag bridge-vX.Y.Z-rc.N
-gh release create bridge-vX.Y.Z-rc.N build/bridge-release/module.json build/bridge-release/foundryvtt-mcp-bridge.zip --repo G33ks/foundryvtt-mcp --verify-tag --latest=false --prerelease --title "FoundryVTT MCP Bridge X.Y.Z-rc.N"
+gh release create bridge-vX.Y.Z-rc.N build/bridge-release/module.json build/bridge-release/foundryvtt-mcp-bridge.zip --repo Maselkov/foundryvtt-mcp --verify-tag --latest=false --prerelease --title "FoundryVTT MCP Bridge X.Y.Z-rc.N"
 ```
 
 Drop `--prerelease` for a final tag.

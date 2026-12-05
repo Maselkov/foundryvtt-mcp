@@ -28,7 +28,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { deflateRawSync } from 'node:zlib';
 
 export const MODULE_ID = 'foundryvtt-mcp-bridge';
-export const REPOSITORY = 'G33ks/foundryvtt-mcp';
+export const REPOSITORY = 'Maselkov/foundryvtt-mcp';
 export const ZIP_NAME = `${MODULE_ID}.zip`;
 export const MANIFEST_URL = `https://raw.githubusercontent.com/${REPOSITORY}/main/foundry-module/module.json`;
 

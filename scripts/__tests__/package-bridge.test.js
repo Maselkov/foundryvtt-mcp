@@ -80,7 +80,7 @@ describe('releaseManifest', () => {
     const manifest = releaseManifest(base, 'bridge-v0.5.1-rc.1');
     expect(manifest.version).toBe('0.5.1-rc.1');
     expect(manifest.download).toBe(
-      'https://github.com/G33ks/foundryvtt-mcp/releases/download/bridge-v0.5.1-rc.1/foundryvtt-mcp-bridge.zip',
+      'https://github.com/Maselkov/foundryvtt-mcp/releases/download/bridge-v0.5.1-rc.1/foundryvtt-mcp-bridge.zip',
     );
     expect(manifest.manifest).toBe(MANIFEST_URL);
   });
