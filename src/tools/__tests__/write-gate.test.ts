@@ -129,6 +129,7 @@ const ARGS: Record<string, Record<string, unknown>> = {
   create_walls: { sceneId: SCENE, walls: [{ rect: { col: 1, row: 1 } }] },
   delete_wall: { sceneId: SCENE, wallId: WALL },
   set_door_state: { sceneId: SCENE, wallId: WALL, state: 1 },
+  set_door_style: { sceneId: SCENE, wallIds: [WALL], animation: 'slide' },
   create_tile: { sceneId: SCENE, src: 'tiles/a.png', x: 0, y: 0, width: 100, height: 100 },
   delete_tile: { sceneId: SCENE, tileId: PLACEABLE },
   create_light: { sceneId: SCENE, x: 0, y: 0 },

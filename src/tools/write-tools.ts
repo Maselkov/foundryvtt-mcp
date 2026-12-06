@@ -37,6 +37,7 @@ export const WRITE_TOOLS: ReadonlySet<string> = new Set([
   'create_walls',
   'delete_wall',
   'set_door_state',
+  'set_door_style',
   // tileMutationTools
   'create_tile',
   'delete_tile',

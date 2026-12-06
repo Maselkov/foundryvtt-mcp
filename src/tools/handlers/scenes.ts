@@ -160,7 +160,16 @@ export async function handleListWalls(args: { sceneId?: string }, foundryClient:
     const lines = walls.map((w) => {
       const kind = w.door === 1 ? ' [door]' : w.door === 2 ? ' [secret door]' : '';
       const state = w.door !== 0 ? ` (${['closed', 'open', 'locked'][w.ds]})` : '';
-      return `- **${w.id}** — (${w.x1}, ${w.y1}) → (${w.x2}, ${w.y2})${kind}${state}`;
+      const style =
+        w.door !== 0
+          ? [
+              w.image ? `image ${w.image}` : null,
+              w.image && w.animation ? w.animation : null,
+              w.sound ? `sound ${w.sound}` : null,
+            ].filter((x): x is string => x !== null)
+          : [];
+      const styleText = style.length > 0 ? ` — ${style.join(', ')}` : '';
+      return `- **${w.id}** — (${w.x1}, ${w.y1}) → (${w.x2}, ${w.y2})${kind}${state}${styleText}`;
     });
     return {
       content: [

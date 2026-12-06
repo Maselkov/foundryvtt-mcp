@@ -381,6 +381,135 @@ describe('FoundryClient wall creation', () => {
     });
   });
 
+  describe('door style', () => {
+    const DOOR_ID = 'doorAAAAAAAAAAAA';
+    /** Adds a door with an existing slide animation to the cached scene. */
+    function addDoor(client: InstanceType<typeof FoundryClient>) {
+      const scene = client
+        .getWorldData()
+        ?.scenes.find((sc) => (sc as { _id: string })._id === SCENE_ID) as { walls: unknown[] };
+      scene.walls.push({
+        _id: DOOR_ID,
+        c: [0, 0, 100, 0],
+        door: 1,
+        ds: 0,
+        doorSound: 'woodBasic',
+        animation: {
+          type: 'slide',
+          texture: 'canvas/doors/small/Door_Wood_Ashen_A_1x1.webp',
+          duration: 500,
+          direction: 1,
+          double: false,
+          flip: false,
+          strength: 1,
+        },
+      });
+    }
+
+    it('creates a door with an image, animation and sound', async () => {
+      const { client, socket, queueModifyResponse } = await connectClient();
+      queueModifyResponse([{ _id: NEW_WALL_ID }]);
+      await client.createWall(SCENE_ID, {
+        fromCol: 1,
+        fromRow: 1,
+        toCol: 2,
+        toRow: 1,
+        type: 'door',
+        door: {
+          image: 'canvas/doors/small/Door_Metal_Gray_E1_1x1.webp',
+          animation: 'slide',
+          sound: 'slidingMetal',
+          double: true,
+        },
+      });
+      expect(lastModifyRequest(socket).operation.data?.[0]).toMatchObject({
+        door: 1,
+        doorSound: 'slidingMetal',
+        animation: {
+          type: 'slide',
+          texture: 'canvas/doors/small/Door_Metal_Gray_E1_1x1.webp',
+          double: true,
+          duration: 750,
+          direction: 1,
+          strength: 1,
+        },
+      });
+    });
+
+    it('refuses a door style on a plain wall', async () => {
+      const { client, socket } = await connectClient();
+      await expect(
+        client.createWalls(SCENE_ID, [{ rect: { col: 0, row: 0 }, door: { animation: 'swing' } }]),
+      ).rejects.toThrow(/walls\[0\]: door style needs type "door"/);
+      expect(socket.emit.mock.calls.some(([e]) => e === 'modifyDocument')).toBe(false);
+    });
+
+    it('restyles a door, keeping the animation fields not given', async () => {
+      const { client, socket } = await connectClient();
+      addDoor(client);
+      await client.setDoorStyle(SCENE_ID, [DOOR_ID], { animation: 'swing', duration: 1200 });
+      expect(lastModifyRequest(socket).operation.updates).toEqual([
+        {
+          _id: DOOR_ID,
+          animation: {
+            type: 'swing',
+            texture: 'canvas/doors/small/Door_Wood_Ashen_A_1x1.webp',
+            duration: 1200,
+            direction: 1,
+            double: false,
+            flip: false,
+            strength: 1,
+          },
+        },
+      ]);
+    });
+
+    it('removes the image and animation with "none", and clears the sound', async () => {
+      const { client, socket } = await connectClient();
+      addDoor(client);
+      await client.setDoorStyle(SCENE_ID, [DOOR_ID], { animation: 'none', sound: '' });
+      expect(lastModifyRequest(socket).operation.updates).toEqual([
+        { _id: DOOR_ID, doorSound: '', animation: null },
+      ]);
+    });
+
+    it('lists a door with its image, animation and sound', async () => {
+      const { client } = await connectClient();
+      addDoor(client);
+      expect(client.listWalls(SCENE_ID).find((w) => w.id === DOOR_ID)).toMatchObject({
+        image: 'canvas/doors/small/Door_Wood_Ashen_A_1x1.webp',
+        animation: 'slide',
+        sound: 'woodBasic',
+      });
+    });
+
+    it('refuses plain walls, unknown walls and bad fields before sending', async () => {
+      const { client, socket } = await connectClient();
+      addDoor(client);
+      await expect(
+        client.setDoorStyle(SCENE_ID, [DOOR_ID, WALL_ID], { flip: true }),
+      ).rejects.toThrow(/is not a door/);
+      await expect(
+        client.setDoorStyle(SCENE_ID, ['missingWallAAAAA'], { flip: true }),
+      ).rejects.toThrow(/Wall not found/);
+      for (const [style, message] of [
+        [{ animation: 'spin' }, /Invalid animation/],
+        [{ duration: 0 }, /duration/],
+        [{ strength: 3 }, /strength/],
+        [{ direction: 2 }, /direction/],
+        [{ image: 'doors/door.txt' }, /image file/],
+        [{ animation: 'none', flip: true }, /removes the door image/],
+        [{ colour: 'red' }, /Unknown door style field/],
+        [{}, /No door style given/],
+      ] as const) {
+        await expect(client.setDoorStyle(SCENE_ID, [DOOR_ID], style as never)).rejects.toThrow(
+          message,
+        );
+      }
+      expect(socket.emit.mock.calls.some(([e]) => e === 'modifyDocument')).toBe(false);
+    });
+  });
+
   describe('deleteWall / listWalls', () => {
     it('lists walls from the cached scene', async () => {
       const { client } = await connectClient();
@@ -396,6 +525,9 @@ describe('FoundryClient wall creation', () => {
           sight: 1,
           door: 0,
           ds: 0,
+          image: null,
+          animation: null,
+          sound: null,
         },
       ]);
     });

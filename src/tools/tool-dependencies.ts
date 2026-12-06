@@ -90,6 +90,7 @@ const SOCKET_TOOLS = [
   'create_walls',
   'delete_wall',
   'set_door_state',
+  'set_door_style',
   'create_tile',
   'delete_tile',
   'create_light',

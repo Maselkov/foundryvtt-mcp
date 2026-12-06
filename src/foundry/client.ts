@@ -169,6 +169,8 @@ export interface WallSegmentInput {
   toCol?: number;
   toRow?: number;
   type?: WallType;
+  /** Door image, animation and sound (door and secretDoor types only). */
+  door?: DoorStyleInput;
 }
 
 /** A create_walls entry: a segment, a cell block's outline, or a vertex path. */
@@ -189,10 +191,11 @@ function expandWallEntry(entry: WallBatchEntry): WallSegmentInput[] {
   if (!entry || typeof entry !== 'object') {
     throw new Error('must be an object');
   }
-  const { rect, path, closed, levels, type } = entry;
+  const { rect, path, closed, levels, type, door } = entry;
   const shared = {
     ...(levels !== undefined ? { levels } : {}),
     ...(type !== undefined ? { type } : {}),
+    ...(door !== undefined ? { door } : {}),
   };
   const vertex = (v: unknown, what: string) => {
     const p = v as { col?: unknown; row?: unknown } | null;
@@ -308,6 +311,175 @@ const WALL_TYPE_PRESETS: Record<WallType, Record<string, number>> = {
   invisible: { sight: 0 },
   ethereal: { move: 0 },
 };
+
+/** Door opening animations FoundryVTT core draws (CONFIG.Wall.animationTypes). */
+export const DOOR_ANIMATION_TYPES = ['swing', 'swivel', 'slide', 'ascend', 'descend'] as const;
+export type DoorAnimationType = (typeof DOOR_ANIMATION_TYPES)[number];
+
+/** Door sounds FoundryVTT core ships (CONFIG.Wall.doorSounds); modules may add more. */
+export const CORE_DOOR_SOUNDS = [
+  'futuristicFast',
+  'futuristicHydraulic',
+  'futuristicForcefield',
+  'industrial',
+  'industrialCreaky',
+  'jail',
+  'jailCreaky',
+  'jailHeavy',
+  'magicDoor',
+  'magicWall',
+  'metal',
+  'slidingMetal',
+  'slidingMetalHeavy',
+  'slidingModern',
+  'slidingWood',
+  'stoneBasic',
+  'stoneRocky',
+  'stoneSandy',
+  'woodBasic',
+] as const;
+
+/**
+ * How a door looks and sounds: the image drawn over it and how that image
+ * moves when the door opens (the Wall's `animation`), and its `doorSound`.
+ */
+export interface DoorStyleInput {
+  /** Door image: a Data-relative path, or core art such as canvas/doors/small/…; "" removes it. */
+  image?: string;
+  /** How the image moves when opened; "none" removes the image and animation. */
+  animation?: DoorAnimationType | 'none';
+  /** Door sound key (CONFIG.Wall.doorSounds); "" for none. */
+  sound?: string;
+  /** Animation length in milliseconds. */
+  duration?: number;
+  /** 1 or -1: which way the door swings or slides. */
+  direction?: 1 | -1;
+  /** A double door: the image is split into two leaves. */
+  double?: boolean;
+  /** Mirror the image (hinge on the other end). */
+  flip?: boolean;
+  /** Animation strength, 0-2 (how far it swings or slides). */
+  strength?: number;
+}
+
+/** Foundry's Wall `animation` defaults, used when a door had none. */
+const DOOR_ANIMATION_DEFAULTS = {
+  direction: 1,
+  double: false,
+  duration: 750,
+  flip: false,
+  strength: 1,
+  type: 'swing',
+};
+
+/**
+ * The Wall fields (`animation`, `doorSound`) that give a door `style`,
+ * merged over its `existing` animation. Throws on any invalid field.
+ */
+export function doorStyleData(
+  style: DoorStyleInput,
+  existing: Record<string, unknown> | null = null,
+): Record<string, unknown> {
+  if (!style || typeof style !== 'object' || Array.isArray(style)) {
+    throw new Error('door style must be an object');
+  }
+  const { image, animation, sound, duration, direction, double, flip, strength } = style;
+  const known = new Set([
+    'image',
+    'animation',
+    'sound',
+    'duration',
+    'direction',
+    'double',
+    'flip',
+    'strength',
+  ]);
+  const unknown = Object.keys(style).filter((k) => !known.has(k));
+  if (unknown.length > 0) {
+    throw new Error(`Unknown door style field(s): ${unknown.join(', ')}`);
+  }
+  const data: Record<string, unknown> = {};
+
+  if (sound !== undefined) {
+    if (typeof sound !== 'string') {
+      throw new Error('sound must be a door sound key, or "" for none');
+    }
+    data.doorSound = sound.trim();
+  }
+
+  const animationFields = { image, duration, direction, double, flip, strength };
+  const touchesAnimation = Object.values(animationFields).some((v) => v !== undefined);
+  if (animation === 'none') {
+    if (touchesAnimation) {
+      throw new Error(
+        'animation "none" removes the door image; give no other image or animation fields',
+      );
+    }
+    data.animation = null;
+  } else if (animation !== undefined || touchesAnimation) {
+    const next: Record<string, unknown> = { ...DOOR_ANIMATION_DEFAULTS, ...(existing ?? {}) };
+    if (animation !== undefined) {
+      if (!(DOOR_ANIMATION_TYPES as readonly string[]).includes(animation)) {
+        throw new Error(
+          `Invalid animation: ${String(animation)}. Must be ${DOOR_ANIMATION_TYPES.join(', ')} or none`,
+        );
+      }
+      next.type = animation;
+    }
+    if (image !== undefined) {
+      if (typeof image !== 'string') {
+        throw new Error('image must be an image path, or "" to remove it');
+      }
+      const path = image.trim();
+      if (path && !/\.(webp|png|jpe?g|gif|svg|avif)$/i.test(path)) {
+        throw new Error(
+          `image must be an image file (.webp, .png, .jpg, .gif, .svg, .avif): ${path}`,
+        );
+      }
+      next.texture = path || null;
+    }
+    if (duration !== undefined) {
+      if (!Number.isInteger(duration) || duration <= 0) {
+        throw new Error('duration must be a positive whole number of milliseconds');
+      }
+      next.duration = duration;
+    }
+    if (direction !== undefined) {
+      if (direction !== 1 && direction !== -1) {
+        throw new Error('direction must be 1 or -1');
+      }
+      next.direction = direction;
+    }
+    for (const [key, value] of [
+      ['double', double],
+      ['flip', flip],
+    ] as const) {
+      if (value !== undefined) {
+        if (typeof value !== 'boolean') {
+          throw new Error(`${key} must be true or false`);
+        }
+        next[key] = value;
+      }
+    }
+    if (strength !== undefined) {
+      if (
+        typeof strength !== 'number' ||
+        !Number.isFinite(strength) ||
+        strength < 0 ||
+        strength > 2
+      ) {
+        throw new Error('strength must be a number from 0 to 2');
+      }
+      next.strength = strength;
+    }
+    data.animation = next;
+  }
+
+  if (Object.keys(data).length === 0) {
+    throw new Error('No door style given: set image, animation, sound or an animation option');
+  }
+  return data;
+}
 
 /**
  * Characters a dice formula may contain. A cheap sanity gate, not a grammar:
@@ -6533,6 +6705,7 @@ export class FoundryClient {
       toCol?: number;
       toRow?: number;
       type?: WallType;
+      door?: DoorStyleInput;
     } = {},
   ): Promise<unknown> {
     this.assertWriteable();
@@ -6601,6 +6774,12 @@ export class FoundryClient {
     }
 
     const wallData: Record<string, unknown> = { c: [x1, y1, x2, y2], ...preset };
+    if (options.door !== undefined) {
+      if (type !== 'door' && type !== 'secretDoor') {
+        throw new Error('door style needs type "door" or "secretDoor"');
+      }
+      Object.assign(wallData, doorStyleData(options.door));
+    }
     this.applyLevels(sceneId, wallData, options.levels);
     return wallData;
   }
@@ -6640,6 +6819,45 @@ export class FoundryClient {
   }
 
   /**
+   * Restyles doors on a scene in one request: image, opening animation and
+   * sound (see {@link doorStyleData}). Fields not given keep their values.
+   * Every wall must exist and be a door; otherwise nothing is sent.
+   *
+   * @returns the update sent for each wall, in order
+   */
+  async setDoorStyle(
+    sceneId: string,
+    wallIds: string[],
+    style: DoorStyleInput,
+  ): Promise<Array<Record<string, unknown>>> {
+    this.assertWriteable();
+    const scene = this.requireScene(sceneId);
+    if (!Array.isArray(wallIds) || wallIds.length === 0) {
+      throw new Error('wallIds must be a non-empty array');
+    }
+    const walls = (Array.isArray(scene.walls) ? scene.walls : []) as Array<Record<string, unknown>>;
+    const updates = [...new Set(wallIds)].map((wallId) => {
+      const wall = walls.find((w) => w._id === wallId);
+      if (!wall) {
+        throw new Error(`Wall not found on scene ${scene.name}: ${wallId}`);
+      }
+      if (!wall.door) {
+        throw new Error(`Wall ${wallId} is not a door`);
+      }
+      const existing =
+        wall.animation && typeof wall.animation === 'object'
+          ? (wall.animation as Record<string, unknown>)
+          : null;
+      return { _id: wallId, ...doorStyleData(style, existing) };
+    });
+    await this.modifyDocument('Wall', 'update', {
+      updates,
+      parentUuid: `Scene.${sceneId}`,
+    });
+    return updates;
+  }
+
+  /**
    * Removes a Wall from a scene (mirrors {@link deleteTile}).
    *
    * @param sceneId - 16-char alphanumeric Scene document id
@@ -6676,6 +6894,12 @@ export class FoundryClient {
     sight: number;
     door: number;
     ds: number;
+    /** Door image path, when the door has one. */
+    image: string | null;
+    /** Door opening animation type, when the door has an image animation. */
+    animation: string | null;
+    /** Door sound key, when set. */
+    sound: string | null;
   }> {
     if (!FOUNDRY_ID_PATTERN.test(sceneId)) {
       throw new Error(`Invalid sceneId format: ${sceneId}`);
@@ -6688,6 +6912,10 @@ export class FoundryClient {
     return walls.map((w) => {
       const rec = w as Record<string, unknown>;
       const c = Array.isArray(rec.c) ? (rec.c as number[]) : [0, 0, 0, 0];
+      const anim =
+        rec.animation && typeof rec.animation === 'object'
+          ? (rec.animation as Record<string, unknown>)
+          : null;
       return {
         id: typeof rec._id === 'string' ? rec._id : '',
         x1: c[0] ?? 0,
@@ -6698,6 +6926,9 @@ export class FoundryClient {
         sight: typeof rec.sight === 'number' ? rec.sight : 1,
         door: typeof rec.door === 'number' ? rec.door : 0,
         ds: typeof rec.ds === 'number' ? rec.ds : 0,
+        image: typeof anim?.texture === 'string' && anim.texture ? anim.texture : null,
+        animation: typeof anim?.type === 'string' && anim.type ? anim.type : null,
+        sound: typeof rec.doorSound === 'string' && rec.doorSound ? rec.doorSound : null,
       };
     });
   }

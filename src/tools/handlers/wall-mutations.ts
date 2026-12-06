@@ -9,7 +9,12 @@
  */
 
 import { ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js';
-import type { FoundryClient, WallBatchEntry, WallType } from '../../foundry/client.js';
+import type {
+  DoorStyleInput,
+  FoundryClient,
+  WallBatchEntry,
+  WallType,
+} from '../../foundry/client.js';
 import { withToolError } from './utils.js';
 
 const DOOR_STATE_NAMES: Record<0 | 1 | 2, string> = { 0: 'closed', 1: 'open', 2: 'locked' };
@@ -77,6 +82,7 @@ export async function handleCreateWall(
     toCol?: number;
     toRow?: number;
     type?: WallType;
+    door?: DoorStyleInput;
   },
   foundryClient: FoundryClient,
 ) {
@@ -90,6 +96,8 @@ export async function handleCreateWall(
     const wall = (await foundryClient.createWall(sceneId, options)) as {
       _id?: string;
       c?: number[];
+      animation?: Record<string, unknown> | null;
+      doorSound?: string;
     };
     const [x1, y1, x2, y2] = wall.c ?? [];
     const type = options.type ?? 'wall';
@@ -105,7 +113,7 @@ export async function handleCreateWall(
       content: [
         {
           type: 'text',
-          text: `🧱 **${label[type]} Placed**\n**ID:** ${wall._id}\n**Segment:** (${x1}, ${y1}) → (${x2}, ${y2})`,
+          text: `🧱 **${label[type]} Placed**\n**ID:** ${wall._id}\n**Segment:** (${x1}, ${y1}) → (${x2}, ${y2})${options.door ? `\n${describeDoorStyle(wall)}` : ''}`,
         },
       ],
     };
@@ -169,6 +177,71 @@ export async function handleCreateWalls(
         {
           type: 'text',
           text: `🧱 **Walls Placed:** ${created.length} from ${walls.length} entr${walls.length === 1 ? 'y' : 'ies'}${doors ? ` (${doors} door${doors === 1 ? '' : 's'})` : ''}\n**Scene:** ${scene?.name ?? sceneId} (${sceneId})\n**IDs:** ${created.map((w) => w._id ?? '?').join(', ')}`,
+        },
+      ],
+    };
+  });
+}
+
+/** One line describing a door's image, animation and sound. */
+export function describeDoorStyle(wall: {
+  animation?: Record<string, unknown> | null;
+  doorSound?: string;
+}): string {
+  const anim = wall.animation;
+  const parts: string[] = [];
+  if (anim && typeof anim === 'object') {
+    parts.push(
+      typeof anim.texture === 'string' && anim.texture ? `image ${anim.texture}` : 'no image',
+    );
+    const extras = [
+      typeof anim.type === 'string' ? anim.type : null,
+      typeof anim.duration === 'number' ? `${anim.duration} ms` : null,
+      anim.direction === -1 ? 'reversed' : null,
+      anim.double ? 'double' : null,
+      anim.flip ? 'flipped' : null,
+      typeof anim.strength === 'number' && anim.strength !== 1 ? `strength ${anim.strength}` : null,
+    ].filter((x): x is string => x !== null);
+    if (extras.length > 0) {
+      parts.push(`animation ${extras.join(', ')}`);
+    }
+  } else if (anim === null) {
+    parts.push('no image or animation');
+  }
+  if (wall.doorSound !== undefined) {
+    parts.push(wall.doorSound ? `sound ${wall.doorSound}` : 'no sound');
+  }
+  return `**Door style:** ${parts.join('; ')}`;
+}
+
+/**
+ * Handles restyling doors: image, opening animation and sound.
+ */
+export async function handleSetDoorStyle(
+  args: { sceneId: string; wallIds: string[] } & DoorStyleInput,
+  foundryClient: FoundryClient,
+) {
+  const { sceneId, wallIds, ...style } = args;
+  if (!sceneId || typeof sceneId !== 'string') {
+    throw new McpError(ErrorCode.InvalidParams, 'sceneId is required and must be a string');
+  }
+  if (
+    !Array.isArray(wallIds) ||
+    wallIds.length === 0 ||
+    wallIds.some((id) => typeof id !== 'string')
+  ) {
+    throw new McpError(ErrorCode.InvalidParams, 'wallIds must be a non-empty array of wall ids');
+  }
+
+  return withToolError('set door style', async () => {
+    const updates = await foundryClient.setDoorStyle(sceneId, wallIds, style);
+    const scene = foundryClient.getScenes().find((s) => s._id === sceneId);
+    const first = updates[0] ?? {};
+    return {
+      content: [
+        {
+          type: 'text',
+          text: `🚪 **Door${updates.length === 1 ? '' : 's'} Restyled:** ${updates.length}\n**Scene:** ${scene?.name ?? sceneId} (${sceneId})\n**IDs:** ${updates.map((u) => String(u._id)).join(', ')}\n${describeDoorStyle(first as { animation?: Record<string, unknown> | null; doorSound?: string }).replace('**Door style:**', updates.length > 1 ? '**Door style** (first door):' : '**Door style:**')}`,
         },
       ],
     };

@@ -4,7 +4,13 @@
 
 import { ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js';
 import type { DiagnosticsClient } from '../diagnostics/client.js';
-import type { AttributePatch, FoundryClient, SceneChanges, WallType } from '../foundry/client.js';
+import type {
+  AttributePatch,
+  DoorStyleInput,
+  FoundryClient,
+  SceneChanges,
+  WallType,
+} from '../foundry/client.js';
 import type { HeadlessGmSession } from '../foundry/headless-gm-session.js';
 import type { ModuleBridge } from '../foundry/module-bridge.js';
 import type {
@@ -155,6 +161,7 @@ import {
   handleCreateWalls,
   handleDeleteWall,
   handleSetDoorState,
+  handleSetDoorStyle,
 } from './handlers/wall-mutations.js';
 import {
   handleGetWorldSummary,
@@ -491,6 +498,7 @@ export async function routeToolRequest(
           toCol?: number;
           toRow?: number;
           type?: WallType;
+          door?: DoorStyleInput;
         },
         foundryClient,
       );
@@ -507,6 +515,11 @@ export async function routeToolRequest(
         throw new Error('Missing required parameter: wallId');
       }
       return handleDeleteWall(args as { sceneId: string; wallId: string }, foundryClient);
+    case 'set_door_style':
+      return handleSetDoorStyle(
+        args as unknown as { sceneId: string; wallIds: string[] } & DoorStyleInput,
+        foundryClient,
+      );
     case 'set_door_state':
       if (!('wallId' in args) || typeof args.wallId !== 'string') {
         throw new Error('Missing required parameter: wallId');

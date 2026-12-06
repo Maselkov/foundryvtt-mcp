@@ -923,6 +923,47 @@ export const levelMutationTools = [
   },
 ];
 
+/** Door image, opening animation and sound: create_wall(s) `door`, and set_door_style. */
+const DOOR_STYLE_PROPERTIES = {
+  image: {
+    type: 'string',
+    description:
+      'Image drawn over the door: a Data-relative path (see list_scene_assets), or FoundryVTT core art under canvas/doors/ - e.g. canvas/doors/small/Door_Metal_Gray_E1_1x1.webp, canvas/doors/large/Portcullis_Metal_Rusty_A_2x1.webp. "" removes it.',
+  },
+  animation: {
+    type: 'string',
+    enum: ['swing', 'swivel', 'slide', 'ascend', 'descend', 'none'],
+    description:
+      'How the image moves when the door opens: swing (hinged at one end), swivel (turns about its middle), slide (along the wall), ascend / descend (rises or sinks out of view). "none" removes the image and animation. Default for a new door image: swing',
+  },
+  sound: {
+    type: 'string',
+    description:
+      'Open/close sound. FoundryVTT core: futuristicFast, futuristicHydraulic, futuristicForcefield, industrial, industrialCreaky, jail, jailCreaky, jailHeavy, magicDoor, magicWall, metal, slidingMetal, slidingMetalHeavy, slidingModern, slidingWood, stoneBasic, stoneRocky, stoneSandy, woodBasic (modules may add more). "" for none.',
+  },
+  duration: { type: 'number', description: 'Animation length in milliseconds (default 750)' },
+  direction: {
+    type: 'number',
+    enum: [1, -1],
+    description: 'Which way it swings or slides: 1 (default) or -1',
+  },
+  double: { type: 'boolean', description: 'Double door: the image splits into two leaves' },
+  flip: { type: 'boolean', description: 'Mirror the image (hinge on the other end)' },
+  strength: {
+    type: 'number',
+    minimum: 0,
+    maximum: 2,
+    description: 'How far it swings or slides, 0-2 (default 1)',
+  },
+} as const;
+
+const DOOR_STYLE_OBJECT = {
+  type: 'object',
+  description:
+    'Door look and sound (type door or secretDoor only): image, animation, sound, duration, direction, double, flip, strength - as set_door_style takes',
+  properties: DOOR_STYLE_PROPERTIES,
+} as const;
+
 export const wallMutationTools = [
   {
     name: 'list_walls',
@@ -994,6 +1035,7 @@ export const wallMutationTools = [
           description:
             'Wall nature (default "wall"): wall = solid; door = openable, starts closed; secretDoor = hidden until discovered, starts closed; terrain = blocks movement, sight blocks only on the second crossing; invisible = blocks movement, not sight; ethereal = blocks sight, not movement',
         },
+        door: DOOR_STYLE_OBJECT,
       },
       required: ['sceneId'],
     },
@@ -1055,6 +1097,7 @@ export const wallMutationTools = [
                 enum: ['wall', 'door', 'secretDoor', 'terrain', 'invisible', 'ethereal'],
                 description: 'Wall nature (default "wall"), as create_wall takes',
               },
+              door: DOOR_STYLE_OBJECT,
               levels: {
                 type: 'array',
                 items: { type: 'string' },
@@ -1111,6 +1154,29 @@ export const wallMutationTools = [
         },
       },
       required: ['wallId', 'state'],
+    },
+  },
+  {
+    name: 'set_door_style',
+    description:
+      "Change how doors look and sound: the image drawn over the door, how it animates when opened (swing, swivel, slide, ascend, descend), its timing, direction, double-door split and flip, and its open/close sound. Only the fields given change; one call can restyle several doors. Every wall must be a door or secret door, or nothing is changed. Use when: giving doors art and animation after laying out walls, or matching a door's sound to the setting (sci-fi sliding doors, portcullises). Do not use when: opening, closing or locking a door - use set_door_state; or placing new doors - create_wall / create_walls take the same style as door. " +
+      WRITE_GATE,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        sceneId: {
+          type: 'string',
+          description: 'The scene the doors are on',
+        },
+        wallIds: {
+          type: 'array',
+          minItems: 1,
+          items: { type: 'string' },
+          description: 'The doors (Wall ids, see list_walls) to restyle',
+        },
+        ...DOOR_STYLE_PROPERTIES,
+      },
+      required: ['sceneId', 'wallIds'],
     },
   },
 ];
