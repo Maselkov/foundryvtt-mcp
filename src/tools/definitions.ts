@@ -677,6 +677,40 @@ export const sceneMutationTools = [
     },
   },
   {
+    name: 'update_scene',
+    description:
+      "Change a scene's own settings: rename it, set the name players see in the navigation bar, show or hide it there, or move it to another Scene folder. Only the fields given change. Use when: renaming a map, tidying the scene list, or hiding a prepared scene from the navigation bar. Do not use when: changing lighting (set_scene_lighting), weather (set_scene_weather), floors and their images (update_level), or which scene players see (switch_scene). " +
+      WRITE_GATE,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        sceneId: {
+          type: 'string',
+          description: 'The ID of the scene to change',
+        },
+        name: {
+          type: 'string',
+          description: 'New scene name',
+        },
+        navName: {
+          type: 'string',
+          description:
+            'Name shown to players in the navigation bar; "" clears it so the scene name shows',
+        },
+        navigation: {
+          type: 'boolean',
+          description: 'Whether the scene is listed in the navigation bar',
+        },
+        folder: {
+          type: ['string', 'null'],
+          description:
+            'Scene folder to move it into, by id or name (see list_folders); "" or null takes it out of its folder',
+        },
+      },
+      required: ['sceneId'],
+    },
+  },
+  {
     name: 'set_scene_lighting',
     description:
       "Set a scene's ambient darkness level (0-1) and/or global illumination (globalLight, globalLightThreshold). Written to the Scene document's environment fields (environment.darknessLevel, environment.globalLight) - no canvas access required. Use when: transitioning to night, dimming a room, or lighting a torch-lit area. Do not use when: you only need to read current lighting - use get_scene_info. " +

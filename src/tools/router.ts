@@ -4,7 +4,7 @@
 
 import { ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js';
 import type { DiagnosticsClient } from '../diagnostics/client.js';
-import type { AttributePatch, FoundryClient, WallType } from '../foundry/client.js';
+import type { AttributePatch, FoundryClient, SceneChanges, WallType } from '../foundry/client.js';
 import type { HeadlessGmSession } from '../foundry/headless-gm-session.js';
 import type { ModuleBridge } from '../foundry/module-bridge.js';
 import type {
@@ -122,6 +122,7 @@ import {
   handleSetSceneLighting,
   handleSetSceneWeather,
   handleSwitchScene,
+  handleUpdateScene,
 } from './handlers/scene-mutations.js';
 import {
   handleFindOpenCells,
@@ -394,6 +395,14 @@ export async function routeToolRequest(
         throw new Error('Missing required parameter: sceneId');
       }
       return handleDeleteScene(args as { sceneId: string }, foundryClient);
+    case 'update_scene':
+      if (!('sceneId' in args) || typeof args.sceneId !== 'string') {
+        throw new Error('Missing required parameter: sceneId');
+      }
+      return handleUpdateScene(
+        args as unknown as { sceneId: string } & SceneChanges,
+        foundryClient,
+      );
     case 'set_scene_lighting':
       if (!('sceneId' in args) || typeof args.sceneId !== 'string') {
         throw new Error('Missing required parameter: sceneId');

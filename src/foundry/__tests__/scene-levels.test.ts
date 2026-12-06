@@ -100,7 +100,10 @@ function baseWorldData(release: Record<string, unknown> = { generation: 14, buil
     macros: [],
     playlists: [],
     tables: [],
-    folders: [],
+    folders: [
+      { _id: 'folderMapsAAAAAA', name: 'Ship Maps', type: 'Scene' },
+      { _id: 'folderActorAAAAA', name: 'Ship Maps', type: 'Actor' },
+    ],
   };
 }
 
@@ -204,6 +207,48 @@ describe('FoundryClient scene levels', () => {
       );
   }
   const lastRequest = (socket: MockSocket) => modifyRequests(socket).at(-1);
+
+  describe('updateScene', () => {
+    it('renames a scene and moves it to a Scene folder named case-insensitively', async () => {
+      const { client, socket } = await connectClient();
+      const sent = await client.updateScene(SCENE_ID, {
+        name: '  Hold  ',
+        navName: 'Cargo Hold',
+        navigation: false,
+        folder: 'ship maps',
+      });
+      expect(sent).toEqual({
+        name: 'Hold',
+        navName: 'Cargo Hold',
+        navigation: false,
+        folder: 'folderMapsAAAAAA',
+      });
+      expect(lastRequest(socket)).toMatchObject({
+        type: 'Scene',
+        action: 'update',
+        operation: { updates: [{ _id: SCENE_ID, ...sent }] },
+      });
+    });
+
+    it('takes a scene out of its folder with an empty folder', async () => {
+      const { client, socket } = await connectClient();
+      await client.updateScene(SCENE_ID, { folder: '' });
+      expect(lastRequest(socket)?.operation.updates).toEqual([{ _id: SCENE_ID, folder: null }]);
+    });
+
+    it('refuses bad changes before sending anything', async () => {
+      const { client, socket } = await connectClient();
+      await expect(client.updateScene(SCENE_ID, { name: '  ' })).rejects.toThrow(/non-empty/);
+      await expect(client.updateScene(SCENE_ID, {})).rejects.toThrow(/At least one/);
+      await expect(client.updateScene(SCENE_ID, { folder: 'Nowhere' })).rejects.toThrow(
+        /No Scene folder "Nowhere". Scene folders: "Ship Maps"/,
+      );
+      await expect(client.updateScene('missingSceneAAAA', { name: 'X' })).rejects.toThrow(
+        /Scene not found/,
+      );
+      expect(modifyRequests(socket)).toHaveLength(0);
+    });
+  });
 
   describe('listLevels / resolveLevelIds', () => {
     it('lists levels lowest first and marks the initial one', async () => {

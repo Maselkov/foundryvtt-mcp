@@ -258,6 +258,14 @@ function expandWallEntry(entry: WallBatchEntry): WallSegmentInput[] {
 const DEFAULT_LEVEL_ID = 'defaultLevel0000';
 
 /** A level to create: everything but the name is optional. */
+/** Fields `updateScene` may change. */
+export interface SceneChanges {
+  name?: string;
+  navName?: string;
+  navigation?: boolean;
+  folder?: string | null;
+}
+
 export interface LevelInput {
   name: string;
   /** Elevation of the floor; default: the previous level's top, or 0. */
@@ -5407,6 +5415,84 @@ export class FoundryClient {
       recursive: true,
     });
     return result[0];
+  }
+
+  /**
+   * Changes a scene's own fields: its name, the name players see in the
+   * navigation bar, whether it is listed there, and its folder.
+   *
+   * @param sceneId - 16-char alphanumeric Scene document id
+   * @param changes - at least one field; `navName: ''` falls back to `name`,
+   *   `folder` is a Scene folder's id or name, or `''`/`null` for no folder
+   * @returns the fields sent, with `folder` resolved to an id
+   */
+  async updateScene(sceneId: string, changes: SceneChanges): Promise<Record<string, unknown>> {
+    this.assertWriteable();
+    if (!FOUNDRY_ID_PATTERN.test(sceneId)) {
+      throw new Error(`Invalid sceneId format: ${sceneId}`);
+    }
+    if (this.worldData && !this.getScenes().some((s) => s._id === sceneId)) {
+      throw new Error(`Scene not found: ${sceneId}`);
+    }
+    const update: Record<string, unknown> = {};
+    if (changes.name !== undefined) {
+      const name = typeof changes.name === 'string' ? changes.name.trim() : '';
+      if (!name) {
+        throw new Error('name must be a non-empty string');
+      }
+      update.name = name;
+    }
+    if (changes.navName !== undefined) {
+      if (typeof changes.navName !== 'string') {
+        throw new Error('navName must be a string ("" to use the scene name)');
+      }
+      update.navName = changes.navName.trim();
+    }
+    if (changes.navigation !== undefined) {
+      if (typeof changes.navigation !== 'boolean') {
+        throw new Error('navigation must be true or false');
+      }
+      update.navigation = changes.navigation;
+    }
+    if (changes.folder !== undefined) {
+      update.folder = this.resolveSceneFolder(changes.folder);
+    }
+    if (Object.keys(update).length === 0) {
+      throw new Error('At least one of name, navName, navigation, folder is required');
+    }
+    await this.modifyDocument('Scene', 'update', {
+      updates: [{ _id: sceneId, ...update }],
+      diff: true,
+      recursive: true,
+    });
+    return update;
+  }
+
+  /** A Scene folder by id or case-insensitive name; `''`/`null` means none. */
+  private resolveSceneFolder(folder: string | null): string | null {
+    if (folder === null || folder === '') {
+      return null;
+    }
+    if (typeof folder !== 'string') {
+      throw new Error('folder must be a folder id or name, or "" for none');
+    }
+    const sceneFolders = this.listFolders({ type: 'Scene' });
+    const byId = sceneFolders.find((f) => f.id === folder);
+    if (byId) {
+      return byId.id;
+    }
+    const q = folder.trim().toLowerCase();
+    const byName = sceneFolders.filter((f) => f.name.toLowerCase() === q);
+    if (byName.length === 1 && byName[0]) {
+      return byName[0].id;
+    }
+    const known = sceneFolders.map((f) => `"${f.name}"`).join(', ') || 'none';
+    if (byName.length > 1) {
+      throw new Error(
+        `Several Scene folders are named "${folder}"; pass its id (see list_folders)`,
+      );
+    }
+    throw new Error(`No Scene folder "${folder}". Scene folders: ${known}`);
   }
 
   /**

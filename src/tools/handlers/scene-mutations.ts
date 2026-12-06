@@ -6,7 +6,7 @@
  */
 
 import { ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js';
-import type { FoundryClient, LevelInput } from '../../foundry/client.js';
+import type { FoundryClient, LevelInput, SceneChanges } from '../../foundry/client.js';
 import { levelLines } from './levels.js';
 import { resolveSceneId } from './scenes.js';
 import { deletionNote, withToolError } from './utils.js';
@@ -235,5 +235,79 @@ export async function handleSetSceneWeather(
         },
       ],
     };
+  });
+}
+
+/**
+ * Handles renaming a scene, changing its navigation-bar name or listing, or
+ * moving it to another folder.
+ */
+export async function handleUpdateScene(
+  args: { sceneId: string } & SceneChanges,
+  foundryClient: FoundryClient,
+) {
+  const { sceneId, name, navName, navigation, folder } = args;
+  if (!sceneId || typeof sceneId !== 'string') {
+    throw new McpError(ErrorCode.InvalidParams, 'sceneId is required and must be a string');
+  }
+  if (
+    name === undefined &&
+    navName === undefined &&
+    navigation === undefined &&
+    folder === undefined
+  ) {
+    throw new McpError(
+      ErrorCode.InvalidParams,
+      'At least one of name, navName, navigation, folder is required',
+    );
+  }
+
+  return withToolError('update scene', async () => {
+    // Copy the old name now: the cached scene is updated in place by the change.
+    const oldName = foundryClient.getScenes().find((s) => s._id === sceneId)?.name;
+    const changes: SceneChanges = {};
+    if (name !== undefined) {
+      changes.name = name;
+    }
+    if (navName !== undefined) {
+      changes.navName = navName;
+    }
+    if (navigation !== undefined) {
+      changes.navigation = navigation;
+    }
+    if (folder !== undefined) {
+      changes.folder = folder;
+    }
+    const sent = await foundryClient.updateScene(sceneId, changes);
+
+    const lines = [`✏️ **Scene Updated**`, `**Scene:** ${oldName ?? sceneId} (${sceneId})`];
+    if (sent.name !== undefined) {
+      lines.push(`**Name:** ${oldName ?? '?'} → ${String(sent.name)}`);
+      const others = foundryClient
+        .getScenes()
+        .filter((s) => s._id !== sceneId && s.name === sent.name);
+      if (others.length > 0) {
+        lines.push(`Note: ${others.length} other scene(s) already have this name.`);
+      }
+    }
+    if (sent.navName !== undefined) {
+      lines.push(
+        sent.navName
+          ? `**Navigation name:** ${String(sent.navName)}`
+          : '**Navigation name:** cleared (the scene name shows)',
+      );
+    }
+    if (sent.navigation !== undefined) {
+      lines.push(`**In navigation bar:** ${sent.navigation ? 'yes' : 'no'}`);
+    }
+    if (sent.folder !== undefined) {
+      const folderName =
+        sent.folder === null
+          ? 'none'
+          : (foundryClient.listFolders({ type: 'Scene' }).find((f) => f.id === sent.folder)?.name ??
+            String(sent.folder));
+      lines.push(`**Folder:** ${folderName}`);
+    }
+    return { content: [{ type: 'text', text: lines.join('\n') }] };
   });
 }
