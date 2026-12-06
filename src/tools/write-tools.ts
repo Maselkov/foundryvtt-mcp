@@ -25,6 +25,7 @@ export const WRITE_TOOLS: ReadonlySet<string> = new Set([
   'switch_scene',
   'delete_scene',
   'update_scene',
+  'resize_scene',
   'set_scene_lighting',
   'reset_fog',
   'set_scene_weather',

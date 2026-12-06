@@ -208,6 +208,131 @@ describe('FoundryClient scene levels', () => {
   }
   const lastRequest = (socket: MockSocket) => modifyRequests(socket).at(-1);
 
+  describe('resizeScene', () => {
+    /** The cached test scene, with placeables of every kind added. */
+    function furnish(
+      client: InstanceType<typeof FoundryClient>,
+      extra: Record<string, unknown> = {},
+    ) {
+      const scene = client
+        .getWorldData()
+        ?.scenes.find((sc) => (sc as { _id: string })._id === SCENE_ID) as Record<string, unknown>;
+      Object.assign(scene, {
+        tiles: [{ _id: 'tileAAAAAAAAAAAA', x: 100, y: 100 }],
+        notes: [{ _id: 'noteAAAAAAAAAAAA', x: 950, y: 50 }],
+        initial: { x: 500, y: 500, scale: 1 },
+        regions: [
+          {
+            _id: 'regionAAAAAAAAAA',
+            name: 'Zones',
+            shapes: [
+              { type: 'rectangle', x: 0, y: 0, width: 200, height: 100 },
+              { type: 'polygon', points: [0, 0, 100, 0, 100, 100], origin: null },
+              { type: 'emanation', base: { type: 'circle', x: 50, y: 50, radius: 10 }, radius: 50 },
+              { type: 'grid', offsets: [{ i: 1, j: 2 }], origin: { x: 250, y: 150 } },
+            ],
+          },
+          { _id: 'regionBBBBBBBBBB', name: 'Odd', shapes: [{ type: 'blob', x: 0, y: 0 }] },
+        ],
+        ...extra,
+      });
+      return scene;
+    }
+    const requestFor = (socket: MockSocket, type: string) =>
+      modifyRequests(socket).find((r) => r.type === type) as
+        | { operation: { updates?: Array<Record<string, unknown>> } & Record<string, unknown> }
+        | undefined;
+
+    it('grows a padding-free scene and moves everything with the map', async () => {
+      const { client, socket } = await connectClient();
+      furnish(client);
+      const result = await client.resizeScene(SCENE_ID, { left: 2, top: 1 });
+      expect(result).toMatchObject({ width: 1200, height: 1100, dx: 200, dy: 100, offMap: [] });
+      expect(modifyRequests(socket)[0]).toMatchObject({
+        type: 'Scene',
+        operation: {
+          updates: [
+            { _id: SCENE_ID, width: 1200, height: 1100, initial: { x: 700, y: 600, scale: 1 } },
+          ],
+        },
+      });
+      expect(requestFor(socket, 'Wall')?.operation.updates).toEqual([
+        { _id: 'wallAAAAAAAAAAAA', c: [200, 100, 300, 100] },
+      ]);
+      expect(requestFor(socket, 'Token')?.operation).toMatchObject({
+        updates: [{ _id: 'tokenAAAAAAAAAAA', x: 200, y: 100 }],
+        animate: false,
+        teleport: true,
+      });
+      expect(requestFor(socket, 'Region')?.operation.updates).toEqual([
+        {
+          _id: 'regionAAAAAAAAAA',
+          shapes: [
+            { type: 'rectangle', x: 200, y: 100, width: 200, height: 100 },
+            { type: 'polygon', points: [200, 100, 300, 100, 300, 200], origin: null },
+            { type: 'emanation', base: { type: 'circle', x: 250, y: 150, radius: 10 }, radius: 50 },
+            { type: 'grid', offsets: [{ i: 2, j: 4 }], origin: { x: 450, y: 250 } },
+          ],
+        },
+      ]);
+      expect(result.skipped).toEqual([
+        'Region "Odd" (regionBBBBBBBBBB): a shape of unknown type "blob"; the region was not moved',
+      ]);
+      expect(result.moved).toMatchObject({ walls: 1, tokens: 1, tiles: 1, notes: 1, regions: 1 });
+    });
+
+    it('reports placeables cropped off the map without deleting them', async () => {
+      const { client, socket } = await connectClient();
+      furnish(client);
+      const result = await client.resizeScene(SCENE_ID, { left: -2, right: -1 });
+      expect(result).toMatchObject({ width: 700, dx: -200, dy: 0 });
+      expect(result.offMap).toEqual(
+        expect.arrayContaining([
+          'Token "Witch" (tokenAAAAAAAAAAA)',
+          'Tile (tileAAAAAAAAAAAA)',
+          'Note (noteAAAAAAAAAAAA)',
+          'Region "Zones" (regionAAAAAAAAAA)',
+        ]),
+      );
+      expect(modifyRequests(socket).some((r) => r.action === 'delete')).toBe(false);
+    });
+
+    it('reports placeables cropped off the right without moving anything', async () => {
+      const { client, socket } = await connectClient();
+      furnish(client);
+      const result = await client.resizeScene(SCENE_ID, { right: -1 });
+      expect(result).toMatchObject({ width: 900, dx: 0, offMap: ['Note (noteAAAAAAAAAAAA)'] });
+      expect(modifyRequests(socket).map((r) => r.type)).toEqual(['Scene']);
+    });
+
+    it("accounts for the scene's padding", async () => {
+      const { client } = await connectClient();
+      furnish(client, { padding: 0.25 });
+      // 1000 px at 25%: 300 px padding. Adding 3 on the left: 1300 px -> 400 px padding.
+      expect(await client.resizeScene(SCENE_ID, { left: 3 })).toMatchObject({ dx: 400, dy: 0 });
+    });
+
+    it('can resize without moving anything', async () => {
+      const { client, socket } = await connectClient();
+      furnish(client);
+      const result = await client.resizeScene(SCENE_ID, { left: 2, shiftContents: false });
+      expect(result).toMatchObject({ dx: 0, initialViewShifted: false });
+      expect(modifyRequests(socket).map((r) => r.type)).toEqual(['Scene']);
+    });
+
+    it('refuses hex grids, no change, fractions and a too-small result', async () => {
+      const { client, socket } = await connectClient();
+      await expect(client.resizeScene(SCENE_ID, {})).rejects.toThrow(/at least one of left/);
+      await expect(client.resizeScene(SCENE_ID, { left: 1.5 })).rejects.toThrow(/whole number/);
+      await expect(client.resizeScene(SCENE_ID, { right: -10 })).rejects.toThrow(
+        /at least one grid space/,
+      );
+      furnish(client, { grid: { type: 2, size: 100 } });
+      await expect(client.resizeScene(SCENE_ID, { right: 1 })).rejects.toThrow(/not hex grids/);
+      expect(modifyRequests(socket)).toHaveLength(0);
+    });
+  });
+
   describe('updateScene', () => {
     it('renames a scene and moves it to a Scene folder named case-insensitively', async () => {
       const { client, socket } = await connectClient();

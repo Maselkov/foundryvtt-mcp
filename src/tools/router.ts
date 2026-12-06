@@ -8,6 +8,7 @@ import type {
   AttributePatch,
   DoorStyleInput,
   FoundryClient,
+  ResizeSceneInput,
   SceneChanges,
   WallType,
 } from '../foundry/client.js';
@@ -125,6 +126,7 @@ import {
   handleCreateScene,
   handleDeleteScene,
   handleResetFog,
+  handleResizeScene,
   handleSetSceneLighting,
   handleSetSceneWeather,
   handleSwitchScene,
@@ -402,6 +404,14 @@ export async function routeToolRequest(
         throw new Error('Missing required parameter: sceneId');
       }
       return handleDeleteScene(args as { sceneId: string }, foundryClient);
+    case 'resize_scene':
+      if (!('sceneId' in args) || typeof args.sceneId !== 'string') {
+        throw new Error('Missing required parameter: sceneId');
+      }
+      return handleResizeScene(
+        args as unknown as { sceneId: string } & ResizeSceneInput,
+        foundryClient,
+      );
     case 'update_scene':
       if (!('sceneId' in args) || typeof args.sceneId !== 'string') {
         throw new Error('Missing required parameter: sceneId');

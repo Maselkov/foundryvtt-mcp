@@ -711,6 +711,38 @@ export const sceneMutationTools = [
     },
   },
   {
+    name: 'resize_scene',
+    description:
+      "Grow or crop a scene by whole grid spaces on each side (left, top, right, bottom; negative crops) and, by default, move everything on it with the map so nothing drifts: walls, tokens (moved without animation), tiles, drawings, lights, sounds, notes, templates and region shapes, plus the starting view. The scene's padding is accounted for. Square and gridless scenes only. Level and background images stretch to fill the new size - they are not changed, so the map art needs a new image of the new size (update_level / create_scene). Placeables pushed off the map by cropping are reported, not deleted. Old fog of war no longer lines up: pass resetFog to clear it. Use when: extending a map with new space, or trimming unused margins. Do not use when: renaming or reorganising a scene - use update_scene. " +
+      CONFIRM_FIRST +
+      ' ' +
+      WRITE_GATE,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        sceneId: { type: 'string', description: 'The scene to resize' },
+        left: { type: 'integer', description: 'Grid spaces to add on the left (negative crops)' },
+        top: { type: 'integer', description: 'Grid spaces to add at the top (negative crops)' },
+        right: { type: 'integer', description: 'Grid spaces to add on the right (negative crops)' },
+        bottom: {
+          type: 'integer',
+          description: 'Grid spaces to add at the bottom (negative crops)',
+        },
+        shiftContents: {
+          type: 'boolean',
+          description:
+            'Move every placeable so it keeps its place on the map (default true). false leaves them at their old pixel positions.',
+        },
+        resetFog: {
+          type: 'boolean',
+          description:
+            'Also reset fog of war exploration, which no longer lines up (default false)',
+        },
+      },
+      required: ['sceneId'],
+    },
+  },
+  {
     name: 'set_scene_lighting',
     description:
       "Set a scene's ambient darkness level (0-1) and/or global illumination (globalLight, globalLightThreshold). Written to the Scene document's environment fields (environment.darknessLevel, environment.globalLight) - no canvas access required. Use when: transitioning to night, dimming a room, or lighting a torch-lit area. Do not use when: you only need to read current lighting - use get_scene_info. " +

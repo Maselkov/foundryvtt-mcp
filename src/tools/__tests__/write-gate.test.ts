@@ -122,6 +122,7 @@ const ARGS: Record<string, Record<string, unknown>> = {
   update_level: { sceneId: SCENE, level: 'Upstairs', name: 'Attic' },
   delete_level: { sceneId: SCENE, level: 'Upstairs' },
   update_scene: { sceneId: SCENE, name: 'Renamed' },
+  resize_scene: { sceneId: SCENE, right: 2 },
   set_scene_lighting: { sceneId: SCENE, darkness: 0.5 },
   set_scene_weather: { sceneId: SCENE, weather: 'rain' },
   reset_fog: { sceneId: SCENE },

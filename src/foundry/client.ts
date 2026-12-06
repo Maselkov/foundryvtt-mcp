@@ -183,6 +183,115 @@ export interface WallBatchEntry extends WallSegmentInput {
   closed?: boolean;
 }
 
+/** Grid spaces to add (negative: crop) on each side of a scene, for resize_scene. */
+export interface ResizeSceneInput {
+  left?: number;
+  top?: number;
+  right?: number;
+  bottom?: number;
+  /** Move every placeable so it keeps its place on the map (default true). */
+  shiftContents?: boolean;
+  /** Reset fog of war exploration, which no longer lines up (default false). */
+  resetFog?: boolean;
+}
+
+/** What resize_scene changed. */
+export interface ResizeSceneResult {
+  oldWidth: number;
+  oldHeight: number;
+  width: number;
+  height: number;
+  /** Pixels every placeable moved by. */
+  dx: number;
+  dy: number;
+  /** How many of each placeable type moved, by collection name. */
+  moved: Record<string, number>;
+  /** Placeables now outside the scene's map area (left in place, not deleted). */
+  offMap: string[];
+  /** Placeables or shapes that could not be moved, and why. */
+  skipped: string[];
+  initialViewShifted: boolean;
+  fogReset: boolean;
+}
+
+/** Placeable collections positioned by a top-left or centre `x`/`y`. */
+const XY_PLACEABLES: Array<[collection: string, type: string]> = [
+  ['tokens', 'Token'],
+  ['tiles', 'Tile'],
+  ['drawings', 'Drawing'],
+  ['lights', 'AmbientLight'],
+  ['sounds', 'AmbientSound'],
+  ['notes', 'Note'],
+  ['templates', 'MeasuredTemplate'],
+];
+
+/** Region shape types positioned by `x`/`y`. */
+const XY_SHAPES = new Set(['rectangle', 'circle', 'ellipse', 'cone', 'ring', 'line', 'token']);
+
+/**
+ * A region shape moved by (dx, dy) pixels, or a reason it cannot be.
+ * Grid shapes move by whole cells, so dx and dy must be multiples of `size`.
+ */
+function shiftShape(
+  shape: Record<string, unknown>,
+  dx: number,
+  dy: number,
+  size: number,
+): Record<string, unknown> | string {
+  const type = shape.type;
+  if (typeof type !== 'string') {
+    return 'a shape without a type';
+  }
+  const origin = (o: unknown) =>
+    isRecord(o) && typeof o.x === 'number' && typeof o.y === 'number'
+      ? { ...o, x: o.x + dx, y: o.y + dy }
+      : o;
+  if (XY_SHAPES.has(type)) {
+    if (typeof shape.x !== 'number' || typeof shape.y !== 'number') {
+      return `a ${type} shape without x/y`;
+    }
+    return { ...shape, x: shape.x + dx, y: shape.y + dy };
+  }
+  if (type === 'polygon') {
+    if (!Array.isArray(shape.points) || shape.points.some((n) => typeof n !== 'number')) {
+      return 'a polygon shape without numeric points';
+    }
+    const points = (shape.points as number[]).map((n, i) => n + (i % 2 === 0 ? dx : dy));
+    return { ...shape, points, origin: origin(shape.origin) };
+  }
+  if (type === 'emanation') {
+    if (!isRecord(shape.base)) {
+      return 'an emanation shape without a base shape';
+    }
+    const base = shiftShape(shape.base, dx, dy, size);
+    return typeof base === 'string' ? `an emanation around ${base}` : { ...shape, base };
+  }
+  if (type === 'grid') {
+    if (dx % size !== 0 || dy % size !== 0) {
+      return 'a grid shape, which only moves by whole cells';
+    }
+    const offsets = Array.isArray(shape.offsets) ? shape.offsets : [];
+    if (!offsets.every((o) => isRecord(o) && typeof o.i === 'number' && typeof o.j === 'number')) {
+      return 'a grid shape with offsets in an unknown form';
+    }
+    return {
+      ...shape,
+      offsets: (offsets as Array<{ i: number; j: number }>).map((o) => ({
+        ...o,
+        i: o.i + dy / size,
+        j: o.j + dx / size,
+      })),
+      origin: origin(shape.origin),
+    };
+  }
+  return `a shape of unknown type "${type}"`;
+}
+
+/** Foundry's padding offset in pixels for one dimension (square and gridless grids). */
+function paddingOffset(length: number, padding: number, size: number): number {
+  return Math.ceil(padding * length * (1 / size)) * size;
+}
+
 /** Most walls one create_walls call may create. */
 const MAX_BATCH_WALLS = 500;
 
@@ -5665,6 +5774,215 @@ export class FoundryClient {
       );
     }
     throw new Error(`No Scene folder "${folder}". Scene folders: ${known}`);
+  }
+
+  /**
+   * Grows or crops a scene by whole grid spaces on each side and, by
+   * default, moves every placeable with it so nothing drifts relative to the
+   * map: walls, tokens (not animated), tiles, drawings, lights, sounds,
+   * notes, templates and region shapes. The scene's padding is accounted
+   * for. Level and background images stretch to the new size; they are not
+   * changed. Placeables pushed off the map are reported, not deleted. Square
+   * and gridless scenes only.
+   */
+  async resizeScene(sceneId: string, input: ResizeSceneInput): Promise<ResizeSceneResult> {
+    this.assertWriteable();
+    const scene = this.requireScene(sceneId);
+    const sides = { left: 0, top: 0, right: 0, bottom: 0 };
+    for (const key of ['left', 'top', 'right', 'bottom'] as const) {
+      const value = input[key];
+      if (value !== undefined) {
+        if (!Number.isInteger(value)) {
+          throw new Error(`${key} must be a whole number of grid spaces`);
+        }
+        sides[key] = value;
+      }
+    }
+    if (Object.values(sides).every((v) => v === 0)) {
+      throw new Error(
+        'Give at least one of left, top, right, bottom (grid spaces; negative crops)',
+      );
+    }
+    const grid = isRecord(scene.grid) ? scene.grid : {};
+    const gridType = typeof grid.type === 'number' ? grid.type : 1;
+    if (gridType > 1) {
+      throw new Error('resize_scene supports square and gridless scenes, not hex grids');
+    }
+    const size = extractGridSize(scene);
+    const rec = scene as unknown as Record<string, unknown>;
+    const oldWidth = typeof rec.width === 'number' ? rec.width : Number.NaN;
+    const oldHeight = typeof rec.height === 'number' ? rec.height : Number.NaN;
+    if (!Number.isFinite(oldWidth) || !Number.isFinite(oldHeight)) {
+      throw new Error(`Scene ${scene.name} has no width/height to resize`);
+    }
+    const padding = typeof rec.padding === 'number' ? rec.padding : 0.25;
+    const width = oldWidth + (sides.left + sides.right) * size;
+    const height = oldHeight + (sides.top + sides.bottom) * size;
+    if (width < size || height < size) {
+      throw new Error(
+        `That would make the scene ${width}x${height} px; it must stay at least one grid space (${size} px) each way`,
+      );
+    }
+    const oldPadX = paddingOffset(oldWidth, padding, size);
+    const oldPadY = paddingOffset(oldHeight, padding, size);
+    const padX = paddingOffset(width, padding, size);
+    const padY = paddingOffset(height, padding, size);
+    const shift = input.shiftContents !== false;
+    const dx = shift ? sides.left * size + (padX - oldPadX) : 0;
+    const dy = shift ? sides.top * size + (padY - oldPadY) : 0;
+
+    const inside = (x: number, y: number, px: number, py: number, w: number, h: number) =>
+      x >= px && x <= px + w && y >= py && y <= py + h;
+    const wasOn = (x: number, y: number) => inside(x, y, oldPadX, oldPadY, oldWidth, oldHeight);
+    const isOn = (x: number, y: number) => inside(x, y, padX, padY, width, height);
+    const label = (type: string, doc: Record<string, unknown>) => {
+      const name = typeof doc.name === 'string' && doc.name ? ` "${doc.name}"` : '';
+      return `${type}${name} (${String(doc._id)})`;
+    };
+
+    const moved: Record<string, number> = {};
+    const offMap: string[] = [];
+    const skipped: string[] = [];
+    const batches: Array<{ collection: string; type: string; updates: Record<string, unknown>[] }> =
+      [];
+    const docs = (collection: string) => {
+      const list = rec[collection];
+      return (Array.isArray(list) ? list : []).filter(isRecord);
+    };
+    const checkOffMap = (type: string, doc: Record<string, unknown>, x: number, y: number) => {
+      if (wasOn(x, y) && !isOn(x + dx, y + dy)) {
+        offMap.push(label(type, doc));
+      }
+    };
+
+    // Built (and checked for off-map) even when nothing moves: cropping the
+    // right or bottom can still leave placeables outside the map.
+    {
+      const wallUpdates = docs('walls').flatMap((w) => {
+        const c = w.c;
+        if (!Array.isArray(c) || c.length !== 4 || c.some((n) => typeof n !== 'number')) {
+          skipped.push(`${label('Wall', w)}: no endpoints`);
+          return [];
+        }
+        const [x1, y1, x2, y2] = c as [number, number, number, number];
+        if (
+          (wasOn(x1, y1) || wasOn(x2, y2)) &&
+          !isOn(x1 + dx, y1 + dy) &&
+          !isOn(x2 + dx, y2 + dy)
+        ) {
+          offMap.push(label('Wall', w));
+        }
+        return [{ _id: w._id, c: [x1 + dx, y1 + dy, x2 + dx, y2 + dy] }];
+      });
+      batches.push({ collection: 'walls', type: 'Wall', updates: wallUpdates });
+
+      for (const [collection, type] of XY_PLACEABLES) {
+        const updates = docs(collection).flatMap((d) => {
+          if (typeof d.x !== 'number' || typeof d.y !== 'number') {
+            skipped.push(`${label(type, d)}: no x/y`);
+            return [];
+          }
+          checkOffMap(type, d, d.x, d.y);
+          return [{ _id: d._id, x: d.x + dx, y: d.y + dy }];
+        });
+        batches.push({ collection, type, updates });
+      }
+
+      const regionUpdates = docs('regions').flatMap((r) => {
+        const shapes = Array.isArray(r.shapes) ? r.shapes.filter(isRecord) : [];
+        const next: Record<string, unknown>[] = [];
+        // A region counts as pushed off when it had a shape anchor on the
+        // map and none is left on it (anchor: x/y, or a polygon's first point).
+        const anchor = (sh: Record<string, unknown>): [number, number] | null => {
+          if (typeof sh.x === 'number' && typeof sh.y === 'number') {
+            return [sh.x, sh.y];
+          }
+          if (Array.isArray(sh.points) && typeof sh.points[0] === 'number') {
+            return [sh.points[0] as number, sh.points[1] as number];
+          }
+          return isRecord(sh.base) ? anchor(sh.base) : null;
+        };
+        const anchors = shapes.map(anchor).filter((p): p is [number, number] => p !== null);
+        if (
+          anchors.some(([x, y]) => wasOn(x, y)) &&
+          !anchors.some(([x, y]) => isOn(x + dx, y + dy))
+        ) {
+          offMap.push(label('Region', r));
+        }
+        for (const shape of shapes) {
+          const result = shiftShape(shape, dx, dy, size);
+          if (typeof result === 'string') {
+            skipped.push(`${label('Region', r)}: ${result}; the region was not moved`);
+            return [];
+          }
+          next.push(result);
+        }
+        return [{ _id: r._id, shapes: next }];
+      });
+      batches.push({ collection: 'regions', type: 'Region', updates: regionUpdates });
+    }
+
+    const sceneUpdate: Record<string, unknown> = { _id: sceneId, width, height };
+    const initial = isRecord(rec.initial) ? rec.initial : null;
+    const initialViewShifted =
+      !!initial &&
+      typeof initial.x === 'number' &&
+      typeof initial.y === 'number' &&
+      (dx !== 0 || dy !== 0);
+    if (initialViewShifted && initial) {
+      sceneUpdate.initial = {
+        ...initial,
+        x: (initial.x as number) + dx,
+        y: (initial.y as number) + dy,
+      };
+    }
+
+    await this.modifyDocument('Scene', 'update', {
+      updates: [sceneUpdate],
+      diff: true,
+      recursive: true,
+    });
+    for (const batch of batches) {
+      if (batch.updates.length === 0 || (dx === 0 && dy === 0)) {
+        continue;
+      }
+      try {
+        await this.modifyDocument(batch.type, 'update', {
+          updates: batch.updates,
+          parentUuid: `Scene.${sceneId}`,
+          diff: true,
+          recursive: batch.type !== 'Region',
+          ...(batch.type === 'Token' ? { animate: false, teleport: true } : {}),
+        });
+      } catch (error) {
+        const done = Object.entries(moved)
+          .map(([k, v]) => `${v} ${k}`)
+          .join(', ');
+        throw new Error(
+          `The scene was resized to ${width}x${height}${done ? ` and ${done} moved` : ''}, but moving its ${batch.collection} failed: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+      moved[batch.collection] = batch.updates.length;
+    }
+
+    let fogReset = false;
+    if (input.resetFog) {
+      await this.resetFog(sceneId);
+      fogReset = true;
+    }
+    return {
+      oldWidth,
+      oldHeight,
+      width,
+      height,
+      dx,
+      dy,
+      moved,
+      offMap,
+      skipped,
+      initialViewShifted,
+      fogReset,
+    };
   }
 
   /**

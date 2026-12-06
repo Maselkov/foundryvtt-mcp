@@ -6,7 +6,12 @@
  */
 
 import { ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js';
-import type { FoundryClient, LevelInput, SceneChanges } from '../../foundry/client.js';
+import type {
+  FoundryClient,
+  LevelInput,
+  ResizeSceneInput,
+  SceneChanges,
+} from '../../foundry/client.js';
 import { levelLines } from './levels.js';
 import { resolveSceneId } from './scenes.js';
 import { deletionNote, withToolError } from './utils.js';
@@ -308,6 +313,79 @@ export async function handleUpdateScene(
             String(sent.folder));
       lines.push(`**Folder:** ${folderName}`);
     }
+    return { content: [{ type: 'text', text: lines.join('\n') }] };
+  });
+}
+
+/** Most off-map or skipped entries a resize_scene reply lists by name. */
+const RESIZE_LIST_LIMIT = 15;
+
+/**
+ * Handles growing or cropping a scene by grid spaces, moving its contents
+ * with the map.
+ */
+export async function handleResizeScene(
+  args: { sceneId: string } & ResizeSceneInput,
+  foundryClient: FoundryClient,
+) {
+  const { sceneId, ...input } = args;
+  if (!sceneId || typeof sceneId !== 'string') {
+    throw new McpError(ErrorCode.InvalidParams, 'sceneId is required and must be a string');
+  }
+  for (const key of ['shiftContents', 'resetFog'] as const) {
+    if (input[key] !== undefined && typeof input[key] !== 'boolean') {
+      throw new McpError(ErrorCode.InvalidParams, `${key} must be true or false`);
+    }
+  }
+
+  return withToolError('resize scene', async () => {
+    const name = foundryClient.getScenes().find((s) => s._id === sceneId)?.name ?? sceneId;
+    const r = await foundryClient.resizeScene(sceneId, input);
+    const list = (items: string[]) =>
+      items
+        .slice(0, RESIZE_LIST_LIMIT)
+        .map((i) => `- ${i}`)
+        .concat(
+          items.length > RESIZE_LIST_LIMIT
+            ? [`- …and ${items.length - RESIZE_LIST_LIMIT} more`]
+            : [],
+        )
+        .join('\n');
+    const lines = [
+      '📐 **Scene Resized**',
+      `**Scene:** ${name} (${sceneId})`,
+      `**Size:** ${r.oldWidth}x${r.oldHeight} → ${r.width}x${r.height} px`,
+    ];
+    if (r.dx !== 0 || r.dy !== 0) {
+      const counts = Object.entries(r.moved)
+        .filter(([, n]) => n > 0)
+        .map(([k, n]) => `${n} ${k}`)
+        .join(', ');
+      lines.push(
+        `**Contents moved by:** (${r.dx}, ${r.dy}) px${counts ? ` - ${counts}` : ' - nothing on the scene'}`,
+      );
+    } else if (input.shiftContents === false) {
+      lines.push('**Contents:** left at their old positions (shiftContents false)');
+    } else {
+      lines.push('**Contents:** no move needed');
+    }
+    if (r.initialViewShifted) {
+      lines.push('**Starting view:** moved with the map');
+    }
+    if (r.offMap.length > 0) {
+      lines.push(`**Now off the map** (${r.offMap.length}, not deleted):\n${list(r.offMap)}`);
+    }
+    if (r.skipped.length > 0) {
+      lines.push(`**Not moved** (${r.skipped.length}):\n${list(r.skipped)}`);
+    }
+    lines.push(
+      r.fogReset
+        ? '**Fog of war:** reset'
+        : 'Fog of war was not reset; explored areas no longer line up until it is (resetFog or reset_fog).',
+    );
+    lines.push(
+      'Level and background images stretch to the new size: give the map new art of the new size.',
+    );
     return { content: [{ type: 'text', text: lines.join('\n') }] };
   });
 }
