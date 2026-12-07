@@ -63,6 +63,8 @@ export const WRITE_TOOLS: ReadonlySet<string> = new Set([
   'move_token',
   'apply_status_effect',
   'spawn_token',
+  'update_token',
+  'update_prototype_token',
   'delete_token',
   'move_token_pathfind',
   'move_tokens',

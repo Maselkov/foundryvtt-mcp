@@ -996,6 +996,44 @@ const DOOR_STYLE_OBJECT = {
   properties: DOOR_STYLE_PROPERTIES,
 } as const;
 
+/** Token look shared by spawn_token, update_token and update_prototype_token. */
+const TOKEN_APPEARANCE_PROPERTIES = {
+  width: {
+    type: 'number',
+    description: 'Width in grid spaces (e.g. 2 for a Size 2 unit; 0.5 for a half-space one)',
+  },
+  height: { type: 'number', description: 'Height in grid spaces' },
+  image: {
+    type: 'string',
+    description: 'Token image or video, Data-relative (see list_scene_assets)',
+  },
+  scale: {
+    type: 'number',
+    description: 'Image scale inside the token, 1 = fills it (a mirrored image stays mirrored)',
+  },
+  displayName: {
+    type: 'string',
+    enum: ['none', 'control', 'ownerHover', 'hover', 'owner', 'always'],
+    description:
+      'When the name shows: never, when controlled, owner on hover, anyone on hover, to the owner, always',
+  },
+  displayBars: {
+    type: 'string',
+    enum: ['none', 'control', 'ownerHover', 'hover', 'owner', 'always'],
+    description: 'When resource bars show (same choices as displayName)',
+  },
+  disposition: {
+    type: 'string',
+    enum: ['secret', 'hostile', 'neutral', 'friendly'],
+    description: 'Token disposition (border colour and targeting)',
+  },
+  sightEnabled: { type: 'boolean', description: 'Whether the token has vision' },
+  sightRange: {
+    type: 'number',
+    description: "Vision range in the scene's distance units (a range above 0 turns vision on)",
+  },
+} as const;
+
 export const wallMutationTools = [
   {
     name: 'list_walls',
@@ -2265,8 +2303,55 @@ export const tokenMutationTools = [
           type: 'boolean',
           description: 'Optional; true to place the token hidden from players',
         },
+        ...TOKEN_APPEARANCE_PROPERTIES,
       },
       required: ['actorId', 'x', 'y'],
+    },
+  },
+  {
+    name: 'update_token',
+    description:
+      'Change how tokens already on a scene look: size in grid spaces (width/height), image and its scale, name, when the name and resource bars show, disposition, and basic vision. Only the fields given change; one call can change several tokens. Use when: a placed token has the wrong size (e.g. a Size 2 NPC placed 1x1) or needs another image or disposition. Do not use when: moving a token (move_token), changing detailed vision or light emission (update_token_vision), or setting how future tokens of an actor look (update_prototype_token). ' +
+      WRITE_GATE,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        sceneId: { type: 'string', description: 'The scene the tokens are on' },
+        tokenIds: {
+          type: 'array',
+          minItems: 1,
+          items: { type: 'string' },
+          description: 'The tokens to change (see list_tokens)',
+        },
+        name: { type: 'string', description: 'New token name' },
+        ...TOKEN_APPEARANCE_PROPERTIES,
+      },
+      required: ['sceneId', 'tokenIds'],
+    },
+  },
+  {
+    name: 'update_prototype_token',
+    description:
+      "Change an actor's prototype token - the default every new token of that actor copies: size in grid spaces, image and scale, name, when the name and bars show, disposition, vision, and whether tokens link to the actor. With updateTokens, the same look (not actorLink) is also applied to that actor's tokens already placed on any scene. Use when: setting up an NPC or PC so its tokens come out right, e.g. width/height 2 for a Size 2 unit. Do not use when: only one placed token should change - use update_token. " +
+      WRITE_GATE,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        actorId: { type: 'string', description: 'The actor whose prototype token to change' },
+        name: { type: 'string', description: 'Token name' },
+        ...TOKEN_APPEARANCE_PROPERTIES,
+        actorLink: {
+          type: 'boolean',
+          description:
+            'Link tokens to the actor (one shared sheet, typical for PCs); false gives each token its own copy (typical for NPCs)',
+        },
+        updateTokens: {
+          type: 'boolean',
+          description:
+            "Also apply the change to this actor's tokens already placed (default false)",
+        },
+      },
+      required: ['actorId'],
     },
   },
   {

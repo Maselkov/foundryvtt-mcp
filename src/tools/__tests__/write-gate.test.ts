@@ -155,6 +155,8 @@ const ARGS: Record<string, Record<string, unknown>> = {
   set_initiative: { combatId: COMBAT, combatantId: COMBATANT, initiative: 10 },
   end_combat: { combatId: COMBAT },
   spawn_token: { sceneId: SCENE, actorId: ACTOR, x: 0, y: 0 },
+  update_token: { sceneId: SCENE, tokenIds: [TOKEN], width: 2, height: 2 },
+  update_prototype_token: { actorId: ACTOR, width: 2, height: 2 },
   delete_token: { sceneId: SCENE, tokenId: TOKEN },
   move_token: { sceneId: SCENE, tokenId: TOKEN, x: 100, y: 100 },
   move_token_pathfind: { sceneId: SCENE, tokenId: TOKEN, x: 100, y: 100 },

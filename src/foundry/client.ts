@@ -421,6 +421,175 @@ const WALL_TYPE_PRESETS: Record<WallType, Record<string, number>> = {
   ethereal: { move: 0 },
 };
 
+/** Foundry's token name/bar display modes (CONST.TOKEN_DISPLAY_MODES), by name. */
+export const TOKEN_DISPLAY_MODES = {
+  none: 0,
+  control: 10,
+  ownerHover: 20,
+  hover: 30,
+  owner: 40,
+  always: 50,
+} as const;
+
+/** Foundry's token dispositions (CONST.TOKEN_DISPOSITIONS), by name. */
+export const TOKEN_DISPOSITIONS = { secret: -2, hostile: -1, neutral: 0, friendly: 1 } as const;
+
+/**
+ * How a token looks: shared by a placed token (update_token, spawn_token)
+ * and an actor's prototype token (update_prototype_token).
+ */
+export interface TokenAppearanceInput {
+  /** Width in grid spaces. */
+  width?: number;
+  /** Height in grid spaces. */
+  height?: number;
+  /** Token image or video, Data-relative. */
+  image?: string;
+  /** Image scale (1 = fills the token); a mirrored image stays mirrored. */
+  scale?: number;
+  name?: string;
+  /** When the name shows. */
+  displayName?: keyof typeof TOKEN_DISPLAY_MODES;
+  /** When resource bars show. */
+  displayBars?: keyof typeof TOKEN_DISPLAY_MODES;
+  disposition?: keyof typeof TOKEN_DISPOSITIONS;
+  sightEnabled?: boolean;
+  /** Vision range in the scene's distance units. */
+  sightRange?: number;
+}
+
+const TOKEN_APPEARANCE_KEYS = [
+  'width',
+  'height',
+  'image',
+  'scale',
+  'name',
+  'displayName',
+  'displayBars',
+  'disposition',
+  'sightEnabled',
+  'sightRange',
+] as const;
+
+/** Largest token side, in grid spaces, the tools accept. */
+const MAX_TOKEN_SPACES = 50;
+
+/**
+ * The token fields, as dot-paths, that give `input`. `current` is the
+ * token's present data, for keeping a mirrored image mirrored when scaling.
+ * Throws on any invalid field; returns {} when `input` sets nothing.
+ */
+export function tokenAppearanceData(
+  input: TokenAppearanceInput,
+  current: Record<string, unknown> = {},
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const key of ['width', 'height'] as const) {
+    const v = input[key];
+    if (v !== undefined) {
+      if (typeof v !== 'number' || !Number.isFinite(v) || v <= 0 || v > MAX_TOKEN_SPACES) {
+        throw new Error(
+          `${key} must be a number of grid spaces above 0, at most ${MAX_TOKEN_SPACES}`,
+        );
+      }
+      out[key] = v;
+    }
+  }
+  if (input.image !== undefined) {
+    const path = typeof input.image === 'string' ? input.image.trim() : '';
+    if (!/\.(webp|png|jpe?g|gif|svg|avif|webm|mp4|m4v)$/i.test(path)) {
+      throw new Error(`image must be an image or video file path: ${String(input.image)}`);
+    }
+    out['texture.src'] = path;
+  }
+  if (input.scale !== undefined) {
+    if (
+      typeof input.scale !== 'number' ||
+      !Number.isFinite(input.scale) ||
+      input.scale <= 0 ||
+      input.scale > 10
+    ) {
+      throw new Error('scale must be a number above 0, at most 10');
+    }
+    const texture = isRecord(current.texture) ? current.texture : {};
+    const sign = (v: unknown) => (typeof v === 'number' && v < 0 ? -1 : 1);
+    out['texture.scaleX'] = sign(texture.scaleX) * input.scale;
+    out['texture.scaleY'] = sign(texture.scaleY) * input.scale;
+  }
+  if (input.name !== undefined) {
+    if (typeof input.name !== 'string' || !input.name.trim()) {
+      throw new Error('name must be a non-empty string');
+    }
+    out.name = input.name.trim();
+  }
+  for (const key of ['displayName', 'displayBars'] as const) {
+    const v = input[key];
+    if (v !== undefined) {
+      if (!(v in TOKEN_DISPLAY_MODES)) {
+        throw new Error(`${key} must be one of ${Object.keys(TOKEN_DISPLAY_MODES).join(', ')}`);
+      }
+      out[key] = TOKEN_DISPLAY_MODES[v];
+    }
+  }
+  if (input.disposition !== undefined) {
+    if (!(input.disposition in TOKEN_DISPOSITIONS)) {
+      throw new Error(`disposition must be one of ${Object.keys(TOKEN_DISPOSITIONS).join(', ')}`);
+    }
+    out.disposition = TOKEN_DISPOSITIONS[input.disposition];
+  }
+  if (input.sightEnabled !== undefined) {
+    if (typeof input.sightEnabled !== 'boolean') {
+      throw new Error('sightEnabled must be true or false');
+    }
+    out['sight.enabled'] = input.sightEnabled;
+  }
+  if (input.sightRange !== undefined) {
+    if (
+      typeof input.sightRange !== 'number' ||
+      !Number.isFinite(input.sightRange) ||
+      input.sightRange < 0
+    ) {
+      throw new Error('sightRange must be a number, 0 or more');
+    }
+    out['sight.range'] = input.sightRange;
+    if (input.sightEnabled === undefined && input.sightRange > 0) {
+      out['sight.enabled'] = true;
+    }
+  }
+  return out;
+}
+
+/** Picks the appearance fields out of a wider argument object. */
+export function pickTokenAppearance(args: Record<string, unknown>): TokenAppearanceInput {
+  const out: Record<string, unknown> = {};
+  for (const key of TOKEN_APPEARANCE_KEYS) {
+    if (args[key] !== undefined) {
+      out[key] = args[key];
+    }
+  }
+  return out as TokenAppearanceInput;
+}
+
+/** Writes dot-path `fields` into a nested copy of `base` (for creates, which take no dot-paths). */
+function withDotPaths(
+  base: Record<string, unknown>,
+  fields: Record<string, unknown>,
+): Record<string, unknown> {
+  const out = structuredClone(base);
+  for (const [path, value] of Object.entries(fields)) {
+    const parts = path.split('.');
+    let node: Record<string, unknown> = out;
+    for (const part of parts.slice(0, -1)) {
+      if (!isRecord(node[part])) {
+        node[part] = {};
+      }
+      node = node[part] as Record<string, unknown>;
+    }
+    node[parts[parts.length - 1] as string] = value;
+  }
+  return out;
+}
+
 /** Door opening animations FoundryVTT core draws (CONFIG.Wall.animationTypes). */
 export const DOOR_ANIMATION_TYPES = ['swing', 'swivel', 'slide', 'ascend', 'descend'] as const;
 export type DoorAnimationType = (typeof DOOR_ANIMATION_TYPES)[number];
@@ -4896,7 +5065,7 @@ export class FoundryClient {
     actorId: string,
     x: number,
     y: number,
-    options: { name?: string; hidden?: boolean; level?: string } = {},
+    options: { name?: string; hidden?: boolean; level?: string } & TokenAppearanceInput = {},
   ): Promise<unknown> {
     this.assertWriteable();
     if (!FOUNDRY_ID_PATTERN.test(sceneId)) {
@@ -4919,13 +5088,17 @@ export class FoundryClient {
       ? { ...actor.prototypeToken }
       : {};
     delete proto._id;
-    const tokenData: Record<string, unknown> = {
-      ...proto,
-      actorId,
-      x,
-      y,
-      name: options.name ?? actor.name,
-    };
+    const { name: _name, ...appearance } = pickTokenAppearance(options as Record<string, unknown>);
+    const tokenData: Record<string, unknown> = withDotPaths(
+      {
+        ...proto,
+        actorId,
+        x,
+        y,
+        name: options.name ?? actor.name,
+      },
+      tokenAppearanceData(appearance, proto),
+    );
     if (options.hidden !== undefined) {
       tokenData.hidden = options.hidden;
     }
@@ -4937,6 +5110,125 @@ export class FoundryClient {
       parentUuid: `Scene.${sceneId}`,
     });
     return result[0];
+  }
+
+  /**
+   * Changes how placed tokens look (size, image, name display, disposition,
+   * vision) in one request. Every token must be on the scene, or nothing is
+   * sent.
+   *
+   * @returns the update sent for each token
+   */
+  async updateTokens(
+    sceneId: string,
+    tokenIds: string[],
+    input: TokenAppearanceInput,
+  ): Promise<Array<Record<string, unknown>>> {
+    this.assertWriteable();
+    const scene = this.requireScene(sceneId);
+    if (!Array.isArray(tokenIds) || tokenIds.length === 0) {
+      throw new Error('tokenIds must be a non-empty array');
+    }
+    const tokens = (Array.isArray(scene.tokens) ? scene.tokens : []) as Array<
+      Record<string, unknown>
+    >;
+    const updates = [...new Set(tokenIds)].map((tokenId) => {
+      const token = tokens.find((t) => t._id === tokenId);
+      if (!token) {
+        throw new Error(`Token not found on scene ${scene.name}: ${tokenId}`);
+      }
+      const fields = tokenAppearanceData(input, token);
+      if (Object.keys(fields).length === 0) {
+        throw new Error(
+          'Nothing to change: give width, height, image, scale, name, displayName, displayBars, disposition, sightEnabled or sightRange',
+        );
+      }
+      return { _id: tokenId, ...fields };
+    });
+    await this.modifyDocument('Token', 'update', {
+      updates,
+      parentUuid: `Scene.${sceneId}`,
+      diff: true,
+      recursive: true,
+    });
+    return updates;
+  }
+
+  /**
+   * Changes an actor's prototype token, which new tokens of that actor copy.
+   * With `updateTokens`, the same change (except `actorLink`) is also made
+   * to that actor's tokens already placed, scene by scene.
+   *
+   * @returns the prototype fields set, and the tokens updated per scene
+   */
+  async updatePrototypeToken(
+    actorId: string,
+    input: TokenAppearanceInput & { actorLink?: boolean; updateTokens?: boolean },
+  ): Promise<{
+    fields: Record<string, unknown>;
+    placed: Array<{ sceneId: string; sceneName: string; tokenIds: string[] }>;
+  }> {
+    this.assertWriteable();
+    if (!FOUNDRY_ID_PATTERN.test(actorId)) {
+      throw new Error(`Invalid actorId format: ${actorId}`);
+    }
+    const actor = this.worldData?.actors.find((a) => a._id === actorId);
+    if (!actor) {
+      throw new Error(`Actor not found: ${actorId}`);
+    }
+    const proto = isRecord(actor.prototypeToken) ? actor.prototypeToken : {};
+    const appearance = pickTokenAppearance(input as Record<string, unknown>);
+    const fields = tokenAppearanceData(appearance, proto);
+    const protoFields: Record<string, unknown> = { ...fields };
+    if (input.actorLink !== undefined) {
+      if (typeof input.actorLink !== 'boolean') {
+        throw new Error('actorLink must be true or false');
+      }
+      protoFields.actorLink = input.actorLink;
+    }
+    if (Object.keys(protoFields).length === 0) {
+      throw new Error(
+        'Nothing to change: give width, height, image, scale, name, displayName, displayBars, disposition, sightEnabled, sightRange or actorLink',
+      );
+    }
+    if (input.updateTokens !== undefined && typeof input.updateTokens !== 'boolean') {
+      throw new Error('updateTokens must be true or false');
+    }
+
+    const update: Record<string, unknown> = { _id: actorId };
+    for (const [path, value] of Object.entries(protoFields)) {
+      update[`prototypeToken.${path}`] = value;
+    }
+    await this.modifyDocument('Actor', 'update', {
+      updates: [update],
+      diff: true,
+      recursive: true,
+    });
+
+    const placed: Array<{ sceneId: string; sceneName: string; tokenIds: string[] }> = [];
+    if (input.updateTokens && Object.keys(fields).length > 0) {
+      for (const scene of this.worldData?.scenes ?? []) {
+        const tokens = (Array.isArray(scene.tokens) ? scene.tokens : []) as Array<
+          Record<string, unknown>
+        >;
+        const mine = tokens.filter((t) => t.actorId === actorId);
+        if (mine.length === 0) {
+          continue;
+        }
+        await this.modifyDocument('Token', 'update', {
+          updates: mine.map((t) => ({ _id: t._id, ...tokenAppearanceData(appearance, t) })),
+          parentUuid: `Scene.${scene._id}`,
+          diff: true,
+          recursive: true,
+        });
+        placed.push({
+          sceneId: scene._id,
+          sceneName: scene.name,
+          tokenIds: mine.map((t) => String(t._id)),
+        });
+      }
+    }
+    return { fields: protoFields, placed };
   }
 
   /**

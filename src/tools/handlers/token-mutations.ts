@@ -10,7 +10,11 @@
  */
 
 import { ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js';
-import type { FoundryClient } from '../../foundry/client.js';
+import {
+  type FoundryClient,
+  pickTokenAppearance,
+  type TokenAppearanceInput,
+} from '../../foundry/client.js';
 import type { ModuleBridge } from '../../foundry/module-bridge.js';
 import type { WorldEffect } from '../../foundry/types.js';
 import { isRecord } from '../../utils/guards.js';
@@ -396,7 +400,7 @@ export async function handleSpawnToken(
     hidden?: boolean;
     /** Level id or name (FoundryVTT v14); default: the scene's initial level. */
     level?: string;
-  },
+  } & TokenAppearanceInput,
   foundryClient: FoundryClient,
 ) {
   const { actorId, x, y, name, hidden, level } = args;
@@ -429,7 +433,11 @@ export async function handleSpawnToken(
   return withToolError('spawn token', async () => {
     const scenes = foundryClient.getScenes();
     const scene = scenes.find((s) => s._id === sceneId);
-    const tokenOptions: { name?: string; hidden?: boolean; level?: string } = {};
+    const { name: _ignored, ...appearance } = pickTokenAppearance(
+      args as unknown as Record<string, unknown>,
+    );
+    const tokenOptions: { name?: string; hidden?: boolean; level?: string } & TokenAppearanceInput =
+      { ...appearance };
     if (name) {
       tokenOptions.name = name;
     }
@@ -444,6 +452,10 @@ export async function handleSpawnToken(
       token && typeof token === 'object' && '_id' in token && typeof token._id === 'string'
         ? token._id
         : 'unknown';
+    const size =
+      isRecord(token) && typeof token.width === 'number' && typeof token.height === 'number'
+        ? `\n**Size:** ${token.width}x${token.height} grid spaces`
+        : '';
 
     return {
       content: [
@@ -453,7 +465,7 @@ export async function handleSpawnToken(
 **Token ID:** ${tokenId}
 **Actor:** ${actorId}
 **Scene:** ${scene?.name ?? sceneId} (${sceneId})
-**Position:** (${x}, ${y})${level !== undefined ? `\n**Level:** ${level}` : ''}`,
+**Position:** (${x}, ${y})${size}${level !== undefined ? `\n**Level:** ${level}` : ''}`,
         },
       ],
     };
@@ -751,5 +763,135 @@ export async function handleUpdateTokenVision(
         },
       ],
     };
+  });
+}
+
+/** One line per changed token field, from tokenAppearanceData's dot-paths. */
+function describeTokenFields(fields: Record<string, unknown>): string {
+  const names: Record<string, string> = {
+    width: 'Width',
+    height: 'Height',
+    'texture.src': 'Image',
+    'texture.scaleX': 'Scale',
+    name: 'Name',
+    displayName: 'Name shown',
+    displayBars: 'Bars shown',
+    disposition: 'Disposition',
+    'sight.enabled': 'Vision',
+    'sight.range': 'Vision range',
+    actorLink: 'Linked to actor',
+  };
+  const modes: Record<number, string> = {
+    0: 'never',
+    10: 'when controlled',
+    20: 'owner on hover',
+    30: 'on hover',
+    40: 'to owner',
+    50: 'always',
+  };
+  const dispositions: Record<number, string> = {
+    [-2]: 'secret',
+    [-1]: 'hostile',
+    0: 'neutral',
+    1: 'friendly',
+  };
+  return Object.entries(fields)
+    .filter(([k]) => k in names)
+    .map(([k, v]) => {
+      let shown = String(v);
+      if (k === 'displayName' || k === 'displayBars') {
+        shown = modes[v as number] ?? shown;
+      } else if (k === 'disposition') {
+        shown = dispositions[v as number] ?? shown;
+      } else if (k === 'texture.scaleX') {
+        shown = String(Math.abs(v as number));
+      } else if (k === 'width' || k === 'height') {
+        shown = `${v} grid space${v === 1 ? '' : 's'}`;
+      }
+      return `**${names[k]}:** ${shown}`;
+    })
+    .join('\n');
+}
+
+/**
+ * Handles changing placed tokens' size, image, name display, disposition
+ * or vision.
+ */
+export async function handleUpdateToken(
+  args: { sceneId: string; tokenIds: string[] } & TokenAppearanceInput,
+  foundryClient: FoundryClient,
+) {
+  const { sceneId, tokenIds } = args;
+  if (!sceneId || typeof sceneId !== 'string') {
+    throw new McpError(ErrorCode.InvalidParams, 'sceneId is required and must be a string');
+  }
+  if (
+    !Array.isArray(tokenIds) ||
+    tokenIds.length === 0 ||
+    tokenIds.some((t) => typeof t !== 'string')
+  ) {
+    throw new McpError(ErrorCode.InvalidParams, 'tokenIds must be a non-empty array of token ids');
+  }
+  return withToolError('update token', async () => {
+    const updates = await foundryClient.updateTokens(
+      sceneId,
+      tokenIds,
+      pickTokenAppearance(args as unknown as Record<string, unknown>),
+    );
+    const scene = foundryClient.getScenes().find((s) => s._id === sceneId);
+    const { _id: _first, ...fields } = updates[0] ?? {};
+    return {
+      content: [
+        {
+          type: 'text',
+          text: `🧍 **Token${updates.length === 1 ? '' : 's'} Updated:** ${updates.length}\n**Scene:** ${scene?.name ?? sceneId} (${sceneId})\n**IDs:** ${updates.map((u) => String(u._id)).join(', ')}\n${describeTokenFields(fields)}`,
+        },
+      ],
+    };
+  });
+}
+
+/**
+ * Handles changing an actor's prototype token, and optionally its tokens
+ * already placed.
+ */
+export async function handleUpdatePrototypeToken(
+  args: { actorId: string; actorLink?: boolean; updateTokens?: boolean } & TokenAppearanceInput,
+  foundryClient: FoundryClient,
+) {
+  const { actorId, actorLink, updateTokens } = args;
+  if (!actorId || typeof actorId !== 'string') {
+    throw new McpError(ErrorCode.InvalidParams, 'actorId is required and must be a string');
+  }
+  return withToolError('update prototype token', async () => {
+    const actorName =
+      foundryClient.getWorldData()?.actors.find((a) => a._id === actorId)?.name ?? actorId;
+    const input: TokenAppearanceInput & { actorLink?: boolean; updateTokens?: boolean } =
+      pickTokenAppearance(args as unknown as Record<string, unknown>);
+    if (actorLink !== undefined) {
+      input.actorLink = actorLink;
+    }
+    if (updateTokens !== undefined) {
+      input.updateTokens = updateTokens;
+    }
+    const { fields, placed } = await foundryClient.updatePrototypeToken(actorId, input);
+    const lines = [
+      '🧍 **Prototype Token Updated**',
+      `**Actor:** ${actorName} (${actorId})`,
+      describeTokenFields(fields),
+    ];
+    if (updateTokens) {
+      const count = placed.reduce((n, p) => n + p.tokenIds.length, 0);
+      lines.push(
+        count > 0
+          ? `**Placed tokens updated:** ${count} - ${placed.map((p) => `${p.sceneName} (${p.tokenIds.length})`).join(', ')}`
+          : '**Placed tokens updated:** none on any scene',
+      );
+    } else {
+      lines.push(
+        'Tokens already placed are unchanged; new tokens of this actor use the new settings.',
+      );
+    }
+    return { content: [{ type: 'text', text: lines.join('\n') }] };
   });
 }

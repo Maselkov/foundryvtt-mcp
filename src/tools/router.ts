@@ -155,6 +155,8 @@ import {
   handleMoveTokenPathfind,
   handleMoveTokens,
   handleSpawnToken,
+  handleUpdatePrototypeToken,
+  handleUpdateToken,
   handleUpdateTokenVision,
 } from './handlers/token-mutations.js';
 import { handleGetUsers, handleSetUserRole } from './handlers/users.js';
@@ -821,14 +823,17 @@ export async function routeToolRequest(
         throw new Error('Missing required parameter: y');
       }
       return handleSpawnToken(
-        args as {
-          actorId: string;
-          x: number;
-          y: number;
-          sceneId?: string;
-          name?: string;
-          hidden?: boolean;
-        },
+        args as unknown as Parameters<typeof handleSpawnToken>[0],
+        foundryClient,
+      );
+    case 'update_token':
+      return handleUpdateToken(
+        args as unknown as Parameters<typeof handleUpdateToken>[0],
+        foundryClient,
+      );
+    case 'update_prototype_token':
+      return handleUpdatePrototypeToken(
+        args as unknown as Parameters<typeof handleUpdatePrototypeToken>[0],
         foundryClient,
       );
     case 'delete_token':

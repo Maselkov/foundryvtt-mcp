@@ -208,6 +208,124 @@ describe('FoundryClient scene levels', () => {
   }
   const lastRequest = (socket: MockSocket) => modifyRequests(socket).at(-1);
 
+  describe('token appearance', () => {
+    const TOKEN_ID = 'tokenAAAAAAAAAAA';
+    /** Ties the scene's token to the actor and gives it a mirrored image. */
+    function tieToken(client: InstanceType<typeof FoundryClient>) {
+      const scene = client
+        .getWorldData()
+        ?.scenes.find((sc) => (sc as { _id: string })._id === SCENE_ID) as {
+        tokens: Array<Record<string, unknown>>;
+      };
+      Object.assign(scene.tokens[0] as object, {
+        actorId: ACTOR_ID,
+        texture: { src: 'tokens/witch.webp', scaleX: -1, scaleY: 1 },
+      });
+    }
+
+    it('spawns a token at a given size, scale and disposition over the prototype', async () => {
+      const { client, socket } = await connectClient();
+      await client.spawnToken(SCENE_ID, ACTOR_ID, 0, 0, {
+        width: 2,
+        height: 2,
+        scale: 1.5,
+        disposition: 'hostile',
+        displayName: 'hover',
+      });
+      expect(lastRequest(socket)?.operation.data?.[0]).toMatchObject({
+        name: 'Witch',
+        width: 2,
+        height: 2,
+        texture: { scaleX: 1.5, scaleY: 1.5 },
+        disposition: -1,
+        displayName: 30,
+      });
+    });
+
+    it('resizes placed tokens, keeping a mirrored image mirrored', async () => {
+      const { client, socket } = await connectClient();
+      tieToken(client);
+      await client.updateTokens(SCENE_ID, [TOKEN_ID], {
+        width: 3,
+        height: 3,
+        scale: 0.8,
+        sightRange: 10,
+      });
+      expect(lastRequest(socket)).toMatchObject({
+        type: 'Token',
+        action: 'update',
+        operation: {
+          parentUuid: `Scene.${SCENE_ID}`,
+          updates: [
+            {
+              _id: TOKEN_ID,
+              width: 3,
+              height: 3,
+              'texture.scaleX': -0.8,
+              'texture.scaleY': 0.8,
+              'sight.range': 10,
+              'sight.enabled': true,
+            },
+          ],
+        },
+      });
+    });
+
+    it("sets the prototype token and, with updateTokens, the actor's placed tokens", async () => {
+      const { client, socket } = await connectClient();
+      tieToken(client);
+      const result = await client.updatePrototypeToken(ACTOR_ID, {
+        width: 2,
+        height: 2,
+        actorLink: false,
+        updateTokens: true,
+      });
+      const requests = modifyRequests(socket);
+      expect(requests[0]).toMatchObject({
+        type: 'Actor',
+        operation: {
+          updates: [
+            {
+              _id: ACTOR_ID,
+              'prototypeToken.width': 2,
+              'prototypeToken.height': 2,
+              'prototypeToken.actorLink': false,
+            },
+          ],
+        },
+      });
+      expect(requests[1]).toMatchObject({
+        type: 'Token',
+        operation: { updates: [{ _id: TOKEN_ID, width: 2, height: 2 }] },
+      });
+      expect(requests[1]?.operation.updates?.[0]).not.toHaveProperty('actorLink');
+      expect(result.placed).toEqual([
+        { sceneId: SCENE_ID, sceneName: 'Tower', tokenIds: [TOKEN_ID] },
+      ]);
+    });
+
+    it('refuses bad values and unknown tokens before sending anything', async () => {
+      const { client, socket } = await connectClient();
+      await expect(client.updateTokens(SCENE_ID, [TOKEN_ID], { width: 0 })).rejects.toThrow(
+        /width/,
+      );
+      await expect(
+        client.updateTokens(SCENE_ID, [TOKEN_ID], { displayName: 'sometimes' as never }),
+      ).rejects.toThrow(/displayName must be one of/);
+      await expect(
+        client.updateTokens(SCENE_ID, ['missingTokenAAAA'], { width: 2 }),
+      ).rejects.toThrow(/Token not found/);
+      await expect(client.updateTokens(SCENE_ID, [TOKEN_ID], {})).rejects.toThrow(
+        /Nothing to change/,
+      );
+      await expect(
+        client.updatePrototypeToken(ACTOR_ID, { image: 'tokens/notes.txt' }),
+      ).rejects.toThrow(/image or video/);
+      await expect(client.updatePrototypeToken(ACTOR_ID, {})).rejects.toThrow(/Nothing to change/);
+      expect(modifyRequests(socket)).toHaveLength(0);
+    });
+  });
+
   describe('resizeScene', () => {
     /** The cached test scene, with placeables of every kind added. */
     function furnish(
