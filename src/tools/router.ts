@@ -132,6 +132,7 @@ import {
   handleSwitchScene,
   handleUpdateScene,
 } from './handlers/scene-mutations.js';
+import { handleGenerateSceneThumbnail, thenThumbnail } from './handlers/scene-thumbnails.js';
 import {
   handleFindOpenCells,
   handleGetSceneInfo,
@@ -361,14 +362,29 @@ export async function routeToolRequest(
     case 'list_levels':
       return handleListLevels(args as { sceneId?: string }, foundryClient);
     case 'create_level':
-      return handleCreateLevel(
-        args as unknown as Parameters<typeof handleCreateLevel>[0],
+      return thenThumbnail(
+        handleCreateLevel(
+          args as unknown as Parameters<typeof handleCreateLevel>[0],
+          foundryClient,
+        ),
+        moduleBridge,
+        args,
         foundryClient,
       );
     case 'update_level':
-      return handleUpdateLevel(args as Parameters<typeof handleUpdateLevel>[0], foundryClient);
+      return thenThumbnail(
+        handleUpdateLevel(args as Parameters<typeof handleUpdateLevel>[0], foundryClient),
+        moduleBridge,
+        args,
+        foundryClient,
+      );
     case 'delete_level':
-      return handleDeleteLevel(args as Parameters<typeof handleDeleteLevel>[0], foundryClient);
+      return thenThumbnail(
+        handleDeleteLevel(args as Parameters<typeof handleDeleteLevel>[0], foundryClient),
+        moduleBridge,
+        args,
+        foundryClient,
+      );
 
     // Scene tools
     case 'get_scene_info':
@@ -395,6 +411,7 @@ export async function routeToolRequest(
           activate?: boolean;
         },
         foundryClient,
+        moduleBridge,
       );
     case 'switch_scene':
       if (!('sceneId' in args) || typeof args.sceneId !== 'string') {
@@ -410,8 +427,10 @@ export async function routeToolRequest(
       if (!('sceneId' in args) || typeof args.sceneId !== 'string') {
         throw new Error('Missing required parameter: sceneId');
       }
-      return handleResizeScene(
-        args as unknown as { sceneId: string } & ResizeSceneInput,
+      return thenThumbnail(
+        handleResizeScene(args as unknown as { sceneId: string } & ResizeSceneInput, foundryClient),
+        moduleBridge,
+        args,
         foundryClient,
       );
     case 'update_scene':
@@ -465,21 +484,26 @@ export async function routeToolRequest(
       if (!('src' in args) || typeof args.src !== 'string') {
         throw new Error('Missing required parameter: src');
       }
-      return handleCreateTile(
-        args as {
-          sceneId: string;
-          src: string;
-          x?: number;
-          y?: number;
-          gridCol?: number;
-          gridRow?: number;
-          width?: number;
-          height?: number;
-          rotation?: number;
-          elevation?: number;
-          hidden?: boolean;
-          allowWallOverlap?: boolean;
-        },
+      return thenThumbnail(
+        handleCreateTile(
+          args as {
+            sceneId: string;
+            src: string;
+            x?: number;
+            y?: number;
+            gridCol?: number;
+            gridRow?: number;
+            width?: number;
+            height?: number;
+            rotation?: number;
+            elevation?: number;
+            hidden?: boolean;
+            allowWallOverlap?: boolean;
+          },
+          foundryClient,
+        ),
+        moduleBridge,
+        args,
         foundryClient,
       );
     case 'delete_tile':
@@ -489,7 +513,12 @@ export async function routeToolRequest(
       if (!('tileId' in args) || typeof args.tileId !== 'string') {
         throw new Error('Missing required parameter: tileId');
       }
-      return handleDeleteTile(args as { sceneId: string; tileId: string }, foundryClient);
+      return thenThumbnail(
+        handleDeleteTile(args as { sceneId: string; tileId: string }, foundryClient),
+        moduleBridge,
+        args,
+        foundryClient,
+      );
 
     // Wall (structural) tools
     case 'list_walls':
@@ -1081,6 +1110,12 @@ export async function routeToolRequest(
       }
       return handlePingCanvas(
         args as { x: number; y: number; sceneId?: string },
+        foundryClient,
+        moduleBridge,
+      );
+    case 'generate_scene_thumbnail':
+      return handleGenerateSceneThumbnail(
+        args as { sceneId?: string },
         foundryClient,
         moduleBridge,
       );

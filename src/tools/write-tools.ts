@@ -101,6 +101,7 @@ export const WRITE_TOOLS: ReadonlySet<string> = new Set([
   'ping_canvas',
   'set_pause',
   'upload_asset',
+  'generate_scene_thumbnail',
 ]);
 
 export function isWriteTool(name: string): boolean {

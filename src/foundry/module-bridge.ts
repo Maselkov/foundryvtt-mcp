@@ -93,6 +93,7 @@ export const COMMAND_SINCE: Readonly<Record<string, string>> = {
   get_actor_stats: '0.6.0',
   toggle_status_effect: '0.6.0',
   create_combat: '0.7.0',
+  generate_scene_thumbnail: '0.10.0',
 };
 
 /**

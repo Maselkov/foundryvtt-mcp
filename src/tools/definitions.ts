@@ -3514,6 +3514,21 @@ export const moduleBridgeTools = [
     },
   },
   {
+    name: 'generate_scene_thumbnail',
+    description:
+      "Draw a scene's thumbnail (the small image in the Scenes sidebar and navigation) from its initial level's background and visible tiles, and save it, as FoundryVTT's own Generate Thumbnail does. Scenes this connector creates or changes (create_scene, resize_scene, create_tile, delete_tile, create_level, update_level, delete_level) get theirs redrawn automatically a moment later when companion module 0.10.0 or later is connected; this tool is for scenes made before that, or changed some other way. Defaults to the active scene when sceneId is omitted. Requires the companion Foundry module 0.10.0 or later. " +
+      MODULE_WRITE_GATE,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        sceneId: {
+          type: 'string',
+          description: 'Scene to draw (omit for the active scene)',
+        },
+      },
+    },
+  },
+  {
     name: 'upload_asset',
     description:
       "Upload a file (image, audio, etc.) into FoundryVTT's Data storage via the GM browser's FilePicker, returning the Foundry-relative path to feed directly into create_scene (backgroundSrc), create_tile (src), or create_sound (path). Provide exactly one of contentBase64 (base64-encoded file content) or sourcePath (a file inside the folder named by FOUNDRY_UPLOAD_SOURCE_DIR, which the server reads; refused when that setting is unset). Only media files: .png, .jpg, .jpeg, .webp, .gif, .mp3, .ogg, .wav, .m4a, .webm, .mp4, and filename must have the source file's extension. targetDir is a folder relative to the Data storage (no \"..\", no absolute path) and filename a plain file name. Rejects files over 8 MiB. Requires the companion Foundry module. Use when: adding new map art, tokens, or audio the world does not already have. " +

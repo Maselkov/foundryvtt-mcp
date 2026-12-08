@@ -12,7 +12,9 @@ import type {
   ResizeSceneInput,
   SceneChanges,
 } from '../../foundry/client.js';
+import type { ModuleBridge } from '../../foundry/module-bridge.js';
 import { levelLines } from './levels.js';
+import { scheduleSceneThumbnail } from './scene-thumbnails.js';
 import { resolveSceneId } from './scenes.js';
 import { deletionNote, withToolError } from './utils.js';
 
@@ -36,6 +38,7 @@ export async function handleCreateScene(
     initialLevel?: string;
   },
   foundryClient: FoundryClient,
+  moduleBridge: ModuleBridge | null = null,
 ) {
   const { name, backgroundSrc, ...options } = args;
 
@@ -64,6 +67,7 @@ export async function handleCreateScene(
       height?: number;
       grid?: { size?: number };
     };
+    scheduleSceneThumbnail(moduleBridge, scene._id);
     return {
       content: [
         {

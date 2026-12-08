@@ -159,6 +159,7 @@ const TOOL_DEPENDENCIES: ReadonlyMap<string, ToolDependency> = new Map<string, T
   ['ping_canvas', 'bridge'],
   ['set_pause', 'bridge'],
   ['upload_asset', 'bridge'],
+  ['generate_scene_thumbnail', 'bridge'],
   ['search_compendium', 'rest'],
   ['get_recent_logs', 'rest'],
   ['search_logs', 'rest'],

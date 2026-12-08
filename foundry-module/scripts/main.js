@@ -12,6 +12,7 @@ import { pingCanvas } from './commands/ping-canvas.js';
 import { setPause } from './commands/set-pause.js';
 import { uploadAsset } from './commands/upload-asset.js';
 import { createCombat } from './commands/create-combat.js';
+import { generateSceneThumbnail } from './commands/scene-thumbnail.js';
 
 const MODULE_ID = 'foundryvtt-mcp-bridge';
 
@@ -30,6 +31,7 @@ const COMMANDS = {
   set_pause: (params) => setPause(params),
   upload_asset: (params) => uploadAsset(params),
   create_combat: (params) => createCombat(params),
+  generate_scene_thumbnail: (params) => generateSceneThumbnail(params),
 };
 
 /** @type {BridgeTransport | null} */

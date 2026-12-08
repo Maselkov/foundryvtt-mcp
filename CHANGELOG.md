@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Scene thumbnails. FoundryVTT draws a scene's thumbnail only in the browser that creates or edits it, so scenes made by the connector showed blank in the Scenes sidebar. With companion module 0.10.0 or later connected, the connector has the module redraw the thumbnail about 1.5 s after `create_scene`, `resize_scene`, `create_tile`, `delete_tile`, `create_level`, `update_level` or `delete_level` changes a scene. Several changes in a row cause one redraw, and a failed redraw is only logged. The new `generate_scene_thumbnail` tool redraws one on demand, for scenes made earlier.
+- Companion module 0.10.0: `generate_scene_thumbnail`. It draws the initial level's background and visible tiles, as FoundryVTT's own Generate Thumbnail does. That includes scenes built only from tiles, which FoundryVTT's menu leaves out.
+
 ## 3.1.0 — 2026-11-21
 
 Minor release, no breaking change. Recommended companion module: **0.7.0** (`bridge-v0.7.0`). Modules 0.6.0 and 0.5.x still work with this server: `start_combat` then creates the combat over the socket, as before (see Known limitations).

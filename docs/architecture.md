@@ -59,6 +59,8 @@ From version 0.6.0 the module announces its version and the commands it serves w
 
 From version 0.7.0 the module marks an expected refusal (an id that names nothing, an unknown status or type, input only a person could give) with `refusal: true` beside its error message, and the connector reports it as a refusal rather than a failure; older connectors read the message as before. The same version creates combats for `start_combat` (`create_combat`), so the game system prepares them; the connector then waits up to 2 seconds for its cache to show the new combat.
 
+From version 0.10.0 the module draws scene thumbnails (`generate_scene_thumbnail`). FoundryVTT makes a thumbnail only in the browser that creates or edits a scene, a step that scenes written over the socket skip. The connector sends the command about 1.5 seconds after a tool changes how a scene looks, once per burst of changes.
+
 ## The optional REST API module
 
 With `FOUNDRY_API_KEY` set, the connector also talks over HTTP to the Foundry Local REST API module, a separate project: see [Configuration](configuration.md#the-optional-rest-api-module).

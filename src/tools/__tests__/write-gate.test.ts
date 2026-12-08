@@ -189,6 +189,7 @@ const ARGS: Record<string, Record<string, unknown>> = {
   ping_canvas: { x: 0, y: 0 },
   set_pause: { paused: true },
   upload_asset: { targetDir: 'maps', filename: 'map.png', contentBase64: 'AAAA' },
+  generate_scene_thumbnail: { sceneId: 'scene00000000001' },
 };
 
 /** Tools classified as writing: the write queue, and every write over the socket. */
