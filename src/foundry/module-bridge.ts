@@ -95,6 +95,8 @@ export const COMMAND_SINCE: Readonly<Record<string, string>> = {
   create_combat: '0.7.0',
   generate_scene_thumbnail: '0.10.0',
   create_documents: '0.11.0',
+  token_cell_position: '0.12.0',
+  get_compendium_entry: '0.12.0',
 };
 
 /**

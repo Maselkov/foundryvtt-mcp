@@ -12,6 +12,7 @@ import type {
   ResizeSceneInput,
   SceneChanges,
 } from '../../foundry/client.js';
+import { gridTypeName } from '../../foundry/grid-geometry.js';
 import type { ModuleBridge } from '../../foundry/module-bridge.js';
 import { levelLines } from './levels.js';
 import { scheduleSceneThumbnail } from './scene-thumbnails.js';
@@ -28,7 +29,7 @@ export async function handleCreateScene(
     width?: number;
     height?: number;
     gridSize?: number;
-    gridType?: number;
+    gridType?: number | string;
     gridDistance?: number;
     gridUnits?: string;
     padding?: number;
@@ -255,7 +256,17 @@ export async function handleUpdateScene(
   args: { sceneId: string } & SceneChanges,
   foundryClient: FoundryClient,
 ) {
-  const { sceneId, name, navName, navigation, folder } = args;
+  const {
+    sceneId,
+    name,
+    navName,
+    navigation,
+    folder,
+    gridType,
+    gridSize,
+    gridDistance,
+    gridUnits,
+  } = args;
   if (!sceneId || typeof sceneId !== 'string') {
     throw new McpError(ErrorCode.InvalidParams, 'sceneId is required and must be a string');
   }
@@ -263,11 +274,15 @@ export async function handleUpdateScene(
     name === undefined &&
     navName === undefined &&
     navigation === undefined &&
-    folder === undefined
+    folder === undefined &&
+    gridType === undefined &&
+    gridSize === undefined &&
+    gridDistance === undefined &&
+    gridUnits === undefined
   ) {
     throw new McpError(
       ErrorCode.InvalidParams,
-      'At least one of name, navName, navigation, folder is required',
+      'At least one of name, navName, navigation, folder, gridType, gridSize, gridDistance, gridUnits is required',
     );
   }
 
@@ -286,6 +301,18 @@ export async function handleUpdateScene(
     }
     if (folder !== undefined) {
       changes.folder = folder;
+    }
+    if (gridType !== undefined) {
+      changes.gridType = gridType;
+    }
+    if (gridSize !== undefined) {
+      changes.gridSize = gridSize;
+    }
+    if (gridDistance !== undefined) {
+      changes.gridDistance = gridDistance;
+    }
+    if (gridUnits !== undefined) {
+      changes.gridUnits = gridUnits;
     }
     const sent = await foundryClient.updateScene(sceneId, changes);
 
@@ -316,6 +343,23 @@ export async function handleUpdateScene(
           : (foundryClient.listFolders({ type: 'Scene' }).find((f) => f.id === sent.folder)?.name ??
             String(sent.folder));
       lines.push(`**Folder:** ${folderName}`);
+    }
+    if (sent.grid !== undefined) {
+      const g = sent.grid as Record<string, unknown>;
+      const parts: string[] = [];
+      if (typeof g.type === 'number') {
+        parts.push(gridTypeName(g.type));
+      }
+      if (g.size !== undefined) {
+        parts.push(`${String(g.size)} px cells`);
+      }
+      if (g.distance !== undefined || g.units !== undefined) {
+        parts.push(`${String(g.distance ?? '')} ${String(g.units ?? '')}`.trim() + ' per cell');
+      }
+      lines.push(`**Grid:** ${parts.join(', ')}`);
+      lines.push(
+        'Placeables keep their pixel positions: tokens, tiles, walls and regions placed for the old grid may need moving.',
+      );
     }
     return { content: [{ type: 'text', text: lines.join('\n') }] };
   });

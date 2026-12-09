@@ -6,7 +6,11 @@ import type {
   FoundryItem,
   WorldActor,
 } from '../../../foundry/types.js';
-import { handleCreateFullActor, handleUpdateActorAttribute } from '../actor-mutations.js';
+import {
+  handleCreateFullActor,
+  handleUpdateActor,
+  handleUpdateActorAttribute,
+} from '../actor-mutations.js';
 
 const VALID_ID = 'aaaaaaaaaaaaaaaa'; // 16 alphanumeric chars
 
@@ -567,6 +571,26 @@ describe('Actor mutation handlers', () => {
       await expect(client.createFullActor('Rook', 'character')).rejects.toThrow(
         /FOUNDRY_WRITE_ENABLED/,
       );
+    });
+  });
+
+  describe('handleUpdateActor', () => {
+    it("changes an actor's portrait and points at the token art", async () => {
+      const client = {
+        getWorldData: vi.fn(() => ({ actors: [{ _id: VALID_ID, name: 'Turret' }] })),
+        updateActor: vi.fn(async () => ({ img: 'art/turret.webp' })),
+      } as unknown as FoundryClient;
+      const result = await handleUpdateActor({ actorId: VALID_ID, img: 'art/turret.webp' }, client);
+      expect(client.updateActor).toHaveBeenCalledWith(VALID_ID, { img: 'art/turret.webp' });
+      expect(result.content[0].text).toContain('**Actor:** Turret');
+      expect(result.content[0].text).toContain('**Portrait:** art/turret.webp');
+      expect(result.content[0].text).toContain('update_prototype_token');
+    });
+
+    it('needs a name or an image', async () => {
+      const client = { updateActor: vi.fn() } as unknown as FoundryClient;
+      await expect(handleUpdateActor({ actorId: VALID_ID }, client)).rejects.toThrow(McpError);
+      expect(client.updateActor).not.toHaveBeenCalled();
     });
   });
 });

@@ -29,6 +29,7 @@ import {
   handleCreateFullActor,
   handleCreateWorldActor,
   handleDeleteWorldActor,
+  handleUpdateActor,
   handleUpdateActorAttribute,
 } from './handlers/actor-mutations.js';
 import type { ActorTargetArgs } from './handlers/actor-target.js';
@@ -90,6 +91,7 @@ import {
   type CaptureSceneArgs,
   handleCaptureScene,
   handleGetActorStats,
+  handleGetCompendiumDocument,
   handleGetDocumentSchema,
   handleGetTargets,
   handleImportCompendiumActor,
@@ -264,7 +266,16 @@ export async function routeToolRequest(
           system?: Record<string, unknown>;
           folder?: string;
           flags?: Record<string, unknown>;
+          img?: string;
         },
+        foundryClient,
+      );
+    case 'update_actor':
+      if (!('actorId' in args) || typeof args.actorId !== 'string') {
+        throw new Error('Missing required parameter: actorId');
+      }
+      return handleUpdateActor(
+        args as { actorId: string; name?: string; img?: string },
         foundryClient,
       );
     case 'create_full_actor':
@@ -1054,6 +1065,11 @@ export async function routeToolRequest(
       }
       return handleGetDocumentSchema(
         args as { documentType: 'Actor' | 'Item'; type: string },
+        moduleBridge,
+      );
+    case 'get_compendium_document':
+      return handleGetCompendiumDocument(
+        args as { packId: string; documentId?: string; name?: string; raw?: boolean },
         moduleBridge,
       );
     case 'search_compendium_content':

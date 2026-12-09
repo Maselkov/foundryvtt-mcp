@@ -19,7 +19,10 @@ import { config, configSettings } from './config/index.js';
 import { summarizeSources } from './config/sources.js';
 import { DiagnosticsClient } from './diagnostics/client.js';
 import { NoActiveWorldError } from './foundry/auth.js';
-import { bridgeDocumentCreator } from './foundry/bridge-document-creator.js';
+import {
+  bridgeDocumentCreator,
+  bridgeTokenCellPositioner,
+} from './foundry/bridge-document-creator.js';
 import type { BrowserChoice } from './foundry/browser-detect.js';
 import {
   type ConnectionStatus,
@@ -250,6 +253,7 @@ export class FoundryCore {
       // Actors and tokens go through the module's GM page when it can take
       // them, so the game system's create hooks run; else over the socket.
       this.foundryClient.setDocumentCreator(bridgeDocumentCreator(() => this.moduleBridge));
+      this.foundryClient.setTokenCellPositioner(bridgeTokenCellPositioner(() => this.moduleBridge));
     }
 
     // Invisible GM-tier browser session that hosts the companion module —

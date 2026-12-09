@@ -565,29 +565,74 @@ describe('FoundryClient scene & tile creation', () => {
   describe('findOpenCells', () => {
     it('excludes cells the wall crosses and includes cells that are clear', async () => {
       const { client } = await connectClient();
+      const scene = client.getWorldData()?.scenes.find((s) => s._id === SCENE_ID) as {
+        walls: unknown[];
+      };
+      // Padding 0.25 puts the 1000x1000 map at canvas 300..1300; a wall down x=600
+      scene.walls.push({
+        _id: 'wallWallWall0002',
+        c: [600, 300, 600, 1300],
+        door: 0,
+        ds: 0,
+        move: 1,
+      });
       const cells = client.findOpenCells(SCENE_ID, { limit: 200 });
 
-      // Grid size 100, wall at x=200 full height: column 2 (x 200-300) cells
-      // straddle the wall on their left edge and must not appear as open.
-      const col2Cells = cells.filter((c) => c.col === 2);
-      expect(col2Cells).toHaveLength(0);
-
-      // Column 0 (x 0-100) is clear of the wall.
-      const col0Cells = cells.filter((c) => c.col === 0);
-      expect(col0Cells.length).toBeGreaterThan(0);
+      // Cells on either side touch the wall and must not appear as open
+      expect(cells.filter((c) => c.col === 5 || c.col === 6)).toHaveLength(0);
+      // Column 3 (x 300-400), the map's first, is clear
+      expect(cells.filter((c) => c.col === 3).length).toBeGreaterThan(0);
     });
 
-    it('excludes a cell already occupied by a tile', async () => {
+    it("only returns cells on the map, not in the scene's padding", async () => {
+      const { client } = await connectClient();
+      const cells = client.findOpenCells(SCENE_ID, { limit: 500 });
+      expect(cells).toHaveLength(100);
+      expect(Math.min(...cells.map((c) => c.col))).toBe(3);
+      expect(Math.max(...cells.map((c) => c.col))).toBe(12);
+      expect(cells[0]).toEqual({ col: 3, row: 3, x: 350, y: 350 });
+    });
+
+    it('excludes a cell already occupied by a tile or a token', async () => {
       const { client } = await connectClient();
       const worldData = client.getWorldData();
       const scene = worldData?.scenes.find((s) => (s as { _id: string })._id === SCENE_ID) as {
         tiles: unknown[];
+        tokens: unknown[];
       };
-      scene.tiles.push({ _id: TILE_ID, x: 0, y: 0, width: 100, height: 100 });
+      scene.tiles.push({ _id: TILE_ID, x: 300, y: 300, width: 100, height: 100 });
+      scene.tokens.push({
+        _id: 'tokenTokenToken1',
+        actorId: 'a',
+        x: 500,
+        y: 300,
+        width: 1,
+        height: 1,
+      });
 
       const cells = client.findOpenCells(SCENE_ID, { limit: 200 });
-      const occupiedCell = cells.find((c) => c.col === 0 && c.row === 0);
-      expect(occupiedCell).toBeUndefined();
+      expect(cells.find((c) => c.col === 3 && c.row === 3)).toBeUndefined();
+      expect(cells.find((c) => c.col === 5 && c.row === 3)).toBeUndefined();
+      expect(cells.find((c) => c.col === 4 && c.row === 3)).toBeDefined();
+    });
+
+    it('lists hex cells, centred where FoundryVTT puts them', async () => {
+      const { client } = await connectClient();
+      const scene = client.getWorldData()?.scenes.find((s) => s._id === SCENE_ID) as {
+        grid: Record<string, unknown>;
+        padding: number;
+      };
+      scene.grid = { type: 2, size: 100, distance: 1, units: 'm' };
+      scene.padding = 0;
+      const cells = client.findOpenCells(SCENE_ID, { limit: 500 });
+      // hex-odd-r: rows alternate by half a hex and are 75% of a hex's height apart
+      expect(cells[0]).toEqual({ col: 0, row: 0, x: 0, y: 58 });
+      const r1 = cells.find((c) => c.col === 0 && c.row === 1);
+      expect(r1).toEqual({ col: 0, row: 1, x: 50, y: 144 });
+      // The wall down x=200 blocks the hex it passes through (x 150-250), not its neighbours
+      expect(cells.find((c) => c.col === 2 && c.row === 0)).toBeUndefined();
+      expect(cells.find((c) => c.col === 1 && c.row === 0)).toBeDefined();
+      expect(cells.find((c) => c.col === 3 && c.row === 0)).toBeDefined();
     });
   });
 

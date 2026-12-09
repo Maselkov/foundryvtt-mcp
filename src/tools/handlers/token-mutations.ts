@@ -100,6 +100,65 @@ function validateCreateOptions(
   return value;
 }
 
+/** Where a token should go: pixel x/y (its top-left corner), or a grid cell. */
+type TokenTarget =
+  | { x: number; y: number; cell?: undefined }
+  | { cell: { col: number; row: number } };
+
+/**
+ * Reads x/y or col/row from tool arguments. Throws an InvalidParams error
+ * naming `where` when neither pair is complete.
+ */
+export function readTokenTarget(
+  args: { x?: unknown; y?: unknown; col?: unknown; row?: unknown },
+  where = '',
+): TokenTarget {
+  const hasCell = args.col !== undefined || args.row !== undefined;
+  if (hasCell) {
+    if (!Number.isInteger(args.col) || !Number.isInteger(args.row)) {
+      throw new McpError(
+        ErrorCode.InvalidParams,
+        `${where}col and ${where}row must both be whole numbers (a grid cell)`,
+      );
+    }
+    if (args.x !== undefined || args.y !== undefined) {
+      throw new McpError(ErrorCode.InvalidParams, `Give ${where}x/y or ${where}col/row, not both`);
+    }
+    return { cell: { col: args.col as number, row: args.row as number } };
+  }
+  if (
+    typeof args.x !== 'number' ||
+    !Number.isFinite(args.x) ||
+    typeof args.y !== 'number' ||
+    !Number.isFinite(args.y)
+  ) {
+    throw new McpError(
+      ErrorCode.InvalidParams,
+      `Give ${where}x and ${where}y (pixels, the top-left corner) or ${where}col and ${where}row (a grid cell)`,
+    );
+  }
+  return { x: args.x, y: args.y };
+}
+
+/** Pixel x/y for a target, for a token already on the scene. */
+function placedTokenPoint(
+  foundryClient: FoundryClient,
+  sceneId: string,
+  tokenId: string,
+  target: TokenTarget,
+): { x: number; y: number } {
+  return target.cell
+    ? foundryClient.tokenPositionOnCell(sceneId, tokenId, target.cell)
+    : { x: target.x, y: target.y };
+}
+
+/** "(x, y)", with the cell when one was asked for. */
+function describeTarget(target: TokenTarget, at: { x: number; y: number }): string {
+  return target.cell
+    ? `cell (${target.cell.col}, ${target.cell.row}) at (${at.x}, ${at.y})`
+    : `(${at.x}, ${at.y})`;
+}
+
 /** Raw token fields we read to resolve its actor and link state. */
 interface TokenActorRef {
   actorId?: string;
@@ -114,22 +173,23 @@ interface TokenActorRef {
  * only scopes the lookup (the parent scene is derived from the located token).
  */
 export async function handleMoveToken(
-  args: { tokenId: string; x: number; y: number; sceneId?: string; level?: string },
+  args: {
+    tokenId: string;
+    x?: number;
+    y?: number;
+    col?: number;
+    row?: number;
+    sceneId?: string;
+    level?: string;
+  },
   foundryClient: FoundryClient,
 ) {
-  const { tokenId, x, y, sceneId, level } = args;
+  const { tokenId, sceneId, level } = args;
 
   if (!tokenId || typeof tokenId !== 'string') {
     throw new McpError(ErrorCode.InvalidParams, 'tokenId is required and must be a string');
   }
-  if (
-    typeof x !== 'number' ||
-    !Number.isFinite(x) ||
-    typeof y !== 'number' ||
-    !Number.isFinite(y)
-  ) {
-    throw new McpError(ErrorCode.InvalidParams, 'x and y are required and must be finite numbers');
-  }
+  const target = readTokenTarget(args);
 
   const located = foundryClient.findToken(tokenId, sceneId);
   if (!located) {
@@ -141,6 +201,7 @@ export async function handleMoveToken(
 
   return withToolError('move token', async () => {
     const tokenName = (located.token as TokenActorRef).name ?? tokenId;
+    const { x, y } = placedTokenPoint(foundryClient, located.scene._id, tokenId, target);
     await foundryClient.moveToken(
       located.scene._id,
       tokenId,
@@ -156,7 +217,7 @@ export async function handleMoveToken(
           text: `🚶 **Token Moved**
 **Token:** ${tokenName} (${tokenId})
 **Scene:** ${located.scene.name} (${located.scene._id})
-**Position:** (${x}, ${y})${level !== undefined ? `\n**Level:** ${level}` : ''}`,
+**Position:** ${describeTarget(target, { x, y })}${level !== undefined ? `\n**Level:** ${level}` : ''}`,
         },
       ],
     };
@@ -393,8 +454,10 @@ ${summary}`,
 export async function handleSpawnToken(
   args: {
     actorId: string;
-    x: number;
-    y: number;
+    x?: number;
+    y?: number;
+    col?: number;
+    row?: number;
     sceneId?: string;
     name?: string;
     hidden?: boolean;
@@ -403,19 +466,12 @@ export async function handleSpawnToken(
   } & TokenAppearanceInput,
   foundryClient: FoundryClient,
 ) {
-  const { actorId, x, y, name, hidden, level } = args;
+  const { actorId, name, hidden, level } = args;
 
   if (!actorId || typeof actorId !== 'string') {
     throw new McpError(ErrorCode.InvalidParams, 'actorId is required and must be a string');
   }
-  if (
-    typeof x !== 'number' ||
-    !Number.isFinite(x) ||
-    typeof y !== 'number' ||
-    !Number.isFinite(y)
-  ) {
-    throw new McpError(ErrorCode.InvalidParams, 'x and y are required and must be finite numbers');
-  }
+  const target = readTokenTarget(args);
 
   let resolvedSceneId = args.sceneId;
   if (!resolvedSceneId) {
@@ -436,8 +492,15 @@ export async function handleSpawnToken(
     const { name: _ignored, ...appearance } = pickTokenAppearance(
       args as unknown as Record<string, unknown>,
     );
-    const tokenOptions: { name?: string; hidden?: boolean; level?: string } & TokenAppearanceInput =
-      { ...appearance };
+    const tokenOptions: {
+      name?: string;
+      hidden?: boolean;
+      level?: string;
+      cell?: { col: number; row: number };
+    } & TokenAppearanceInput = { ...appearance };
+    if (target.cell) {
+      tokenOptions.cell = target.cell;
+    }
     if (name) {
       tokenOptions.name = name;
     }
@@ -447,7 +510,19 @@ export async function handleSpawnToken(
     if (hidden !== undefined) {
       tokenOptions.hidden = hidden;
     }
-    const token = await foundryClient.spawnToken(sceneId, actorId, x, y, tokenOptions);
+    const token = await foundryClient.spawnToken(
+      sceneId,
+      actorId,
+      target.cell ? Number.NaN : target.x,
+      target.cell ? Number.NaN : target.y,
+      tokenOptions,
+    );
+    const at =
+      isRecord(token) && typeof token.x === 'number' && typeof token.y === 'number'
+        ? { x: token.x, y: token.y }
+        : target.cell
+          ? { x: Number.NaN, y: Number.NaN }
+          : { x: target.x, y: target.y };
     const tokenId =
       token && typeof token === 'object' && '_id' in token && typeof token._id === 'string'
         ? token._id
@@ -465,7 +540,7 @@ export async function handleSpawnToken(
 **Token ID:** ${tokenId}
 **Actor:** ${actorId}
 **Scene:** ${scene?.name ?? sceneId} (${sceneId})
-**Position:** (${x}, ${y})${size}${level !== undefined ? `\n**Level:** ${level}` : ''}${createdViaLine(foundryClient)}`,
+**Position:** ${describeTarget(target, at)}${size}${level !== undefined ? `\n**Level:** ${level}` : ''}${createdViaLine(foundryClient)}`,
         },
       ],
     };
@@ -516,22 +591,23 @@ export async function handleDeleteToken(
  * through.
  */
 export async function handleMoveTokenPathfind(
-  args: { tokenId: string; x: number; y: number; sceneId?: string; openDoors?: boolean },
+  args: {
+    tokenId: string;
+    x?: number;
+    y?: number;
+    col?: number;
+    row?: number;
+    sceneId?: string;
+    openDoors?: boolean;
+  },
   foundryClient: FoundryClient,
 ) {
-  const { tokenId, x, y, sceneId, openDoors } = args;
+  const { tokenId, sceneId, openDoors } = args;
 
   if (!tokenId || typeof tokenId !== 'string') {
     throw new McpError(ErrorCode.InvalidParams, 'tokenId is required and must be a string');
   }
-  if (
-    typeof x !== 'number' ||
-    !Number.isFinite(x) ||
-    typeof y !== 'number' ||
-    !Number.isFinite(y)
-  ) {
-    throw new McpError(ErrorCode.InvalidParams, 'x and y are required and must be finite numbers');
-  }
+  const target = readTokenTarget(args);
 
   const located = foundryClient.findToken(tokenId, sceneId);
   if (!located) {
@@ -547,6 +623,7 @@ export async function handleMoveTokenPathfind(
     if (openDoors !== undefined) {
       pathOptions.openDoors = openDoors;
     }
+    const { x, y } = placedTokenPoint(foundryClient, located.scene._id, tokenId, target);
     const result = await foundryClient.moveTokenPathfind(
       located.scene._id,
       tokenId,
@@ -563,7 +640,7 @@ export async function handleMoveTokenPathfind(
             text: `🚧 **No Route Found**
 **Token:** ${tokenName} (${tokenId})
 **Scene:** ${located.scene.name} (${located.scene._id})
-No path to (${x}, ${y}) avoiding walls${openDoors === false ? '' : ' and closed doors'}.`,
+No path to ${describeTarget(target, { x, y })} avoiding walls${openDoors === false ? '' : ' and closed doors'}.`,
           },
         ],
       };
@@ -580,7 +657,7 @@ No path to (${x}, ${y}) avoiding walls${openDoors === false ? '' : ' and closed 
 **Token:** ${tokenName} (${tokenId})
 **Scene:** ${located.scene.name} (${located.scene._id})
 **Waypoints:** ${result.path.length}
-**Destination:** (${x}, ${y})${doorsLine}`,
+**Destination:** ${describeTarget(target, { x, y })}${doorsLine}`,
         },
       ],
     };
@@ -590,8 +667,10 @@ No path to (${x}, ${y}) avoiding walls${openDoors === false ? '' : ' and closed 
 /** One move within a {@link handleMoveTokens} batch. */
 interface TokenMoveRequest {
   tokenId: string;
-  x: number;
-  y: number;
+  x?: number;
+  y?: number;
+  col?: number;
+  row?: number;
   sceneId?: string;
   pathfind?: boolean;
   openDoors?: boolean;
@@ -629,17 +708,7 @@ export async function handleMoveTokens(
         `moves[${i}].tokenId is required and must be a string`,
       );
     }
-    if (
-      typeof move.x !== 'number' ||
-      !Number.isFinite(move.x) ||
-      typeof move.y !== 'number' ||
-      !Number.isFinite(move.y)
-    ) {
-      throw new McpError(
-        ErrorCode.InvalidParams,
-        `moves[${i}].x and moves[${i}].y are required and must be finite numbers`,
-      );
-    }
+    readTokenTarget(move, `moves[${i}].`);
   }
   if (!foundryClient.isWriteEnabled()) {
     throw new McpError(
@@ -668,6 +737,9 @@ export async function handleMoveTokens(
         continue;
       }
       try {
+        const target = readTokenTarget(move);
+        const at = placedTokenPoint(foundryClient, located.scene._id, move.tokenId, target);
+        const where = describeTarget(target, at);
         if (move.pathfind) {
           const pathOptions: { openDoors?: boolean } = {};
           if (move.openDoors !== undefined) {
@@ -676,29 +748,29 @@ export async function handleMoveTokens(
           const result = await foundryClient.moveTokenPathfind(
             located.scene._id,
             move.tokenId,
-            move.x,
-            move.y,
+            at.x,
+            at.y,
             pathOptions,
           );
           if (result.blocked) {
-            failed.push(`${tokenName} (${move.tokenId}): no route to (${move.x}, ${move.y})`);
+            failed.push(`${tokenName} (${move.tokenId}): no route to ${where}`);
             continue;
           }
           const doorsNote =
             result.doorsOpened.length > 0 ? `, opened ${result.doorsOpened.length} door(s)` : '';
           succeeded.push(
-            `${tokenName} (${move.tokenId}) → (${move.x}, ${move.y}) via ${result.path.length} waypoint(s)${doorsNote}`,
+            `${tokenName} (${move.tokenId}) → ${where} via ${result.path.length} waypoint(s)${doorsNote}`,
           );
         } else {
           await foundryClient.moveToken(
             located.scene._id,
             move.tokenId,
-            move.x,
-            move.y,
+            at.x,
+            at.y,
             move.level !== undefined ? { level: move.level } : {},
           );
           succeeded.push(
-            `${tokenName} (${move.tokenId}) → (${move.x}, ${move.y})${move.level !== undefined ? `, level ${move.level}` : ''}`,
+            `${tokenName} (${move.tokenId}) → ${where}${move.level !== undefined ? `, level ${move.level}` : ''}`,
           );
         }
       } catch (error) {

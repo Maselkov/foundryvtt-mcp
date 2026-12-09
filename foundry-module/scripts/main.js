@@ -14,6 +14,8 @@ import { uploadAsset } from './commands/upload-asset.js';
 import { createCombat } from './commands/create-combat.js';
 import { generateSceneThumbnail } from './commands/scene-thumbnail.js';
 import { createDocuments } from './commands/create-documents.js';
+import { tokenCellPosition } from './commands/token-cell-position.js';
+import { getCompendiumEntry } from './commands/get-compendium-entry.js';
 
 const MODULE_ID = 'foundryvtt-mcp-bridge';
 
@@ -34,6 +36,8 @@ const COMMANDS = {
   create_combat: (params) => createCombat(params),
   generate_scene_thumbnail: (params) => generateSceneThumbnail(params),
   create_documents: (params) => createDocuments(params),
+  token_cell_position: (params) => tokenCellPosition(params),
+  get_compendium_entry: (params) => getCompendiumEntry(params),
 };
 
 /** @type {BridgeTransport | null} */

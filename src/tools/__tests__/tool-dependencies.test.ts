@@ -14,7 +14,7 @@ const tools = getAllTools().map((tool) => tool.name);
 
 describe('tool dependencies', () => {
   it('classifies every tool definition', () => {
-    expect(tools).toHaveLength(126);
+    expect(tools).toHaveLength(128);
     for (const name of tools) {
       expect(toolDependency(name), name).toBeDefined();
     }
@@ -35,9 +35,9 @@ describe('tool dependencies', () => {
       counts[dependency] = (counts[dependency] ?? 0) + 1;
     }
     expect(counts).toEqual({
-      socket: 103,
+      socket: 104,
       'socket+bridge': 3,
-      bridge: 10,
+      bridge: 11,
       rest: 5,
       'rest-or-local': 1,
       local: 3,

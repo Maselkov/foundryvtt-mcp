@@ -2,16 +2,29 @@
 
 ## Unreleased
 
-Recommended companion module: **0.11.0** (`bridge-v0.11.0`).
+Recommended companion module: **0.12.0** (`bridge-v0.12.0`).
 
 ### Changed
 
 - Actors and tokens are created in the companion module's GM page when module 0.11.0 or later is connected, so the game system's client-side create hooks (`_preCreate`, `_onCreate`) run, as they do for a user creating them in FoundryVTT. This covers `create_world_actor`, `create_full_actor`, `import_compendium_actor` and `spawn_token`. A system that sets up new actors' prototype tokens, or sizes tokens from the actor, now does so for the connector too. Without the module, or with an older one, they are created over the socket as before. The reply says which path created the document. Items that `create_full_actor` and `import_compendium_actor` add one at a time are still created over the socket.
 - Companion module 0.11.0: `create_documents` creates Actor and Token documents in the GM page.
 
+- `find_open_cells` lists the cells of the map itself. It used to start from the canvas corner, so on scenes with padding it returned cells in the padding and missed the map's far edge.
+
 ### Added
 
 - `lockRotation` and `rotation` on `spawn_token`, `update_token` and `update_prototype_token`.
+- Hex grids:
+  - `update_scene` changes a scene's grid: `gridType` (`square`, `gridless`, `hex-odd-r`, `hex-even-r`, `hex-odd-q`, `hex-even-q`, or FoundryVTT's numbers), `gridSize`, `gridDistance` and `gridUnits`. `create_scene` takes the same names.
+  - Grid cells follow the scene's grid. `gridCol`/`gridRow` on tiles, lights, sounds, notes and templates put them on the hex's centre, and `find_open_cells` lists hexes.
+  - `move_token_pathfind` (and `move_tokens` with `pathfind`) steps hex by hex on hex scenes.
+  - `spawn_token`, `move_token`, `move_tokens` and `move_token_pathfind` take `col`/`row` instead of pixels. On hex grids the token is centred on the hex; on square grids the cell is its top-left one. Placing a new hex token bigger than one hex needs companion module 0.12.0.
+  - `create_walls` takes `cells`: walls along every side of a group of cells not shared with another, which follows hex edges. Square-grid vertices (`fromCol`..., `rect`, `path`) are refused on hex scenes.
+  - `create_region` takes `cells` and `ring` shapes (every cell from `innerRadius` to `radius` steps from a centre cell). On FoundryVTT v14 they are native grid shapes; v13 gets a polygon per cell.
+  - `capture_scene` outlines hexes and labels them at their centres (companion module 0.12.0).
+- `update_actor` renames an actor or changes its portrait; `create_world_actor` takes `img`.
+- `get_compendium_document` reads one compendium entry in full through the companion module, with no REST API key: an item's rules text and stats, an actor's statblock and items, a journal's pages. It finds the entry by id, or by exact name with module 0.12.0, and prints any system's data as readable `path: value` lines. `search_compendium_content` and `search_compendium` now point to it.
+- Companion module 0.12.0: `token_cell_position` works out where a new hex token goes on a cell, `get_compendium_entry` finds a compendium entry by name, and `capture_scene` draws hex grids.
 
 ## 3.2.0 — 2026-12-09
 

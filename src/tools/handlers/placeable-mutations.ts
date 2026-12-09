@@ -429,6 +429,8 @@ export async function handleCreateRegion(
       | { type: 'rectangle'; x: number; y: number; width: number; height: number }
       | { type: 'circle'; x: number; y: number; radius: number }
       | { type: 'polygon'; points: number[] }
+      | { type: 'cells'; cells: Array<{ col: number; row: number }> }
+      | { type: 'ring'; col: number; row: number; radius: number; innerRadius?: number }
     >;
     behaviors?: Array<{ type: string; system?: Record<string, unknown>; disabled?: boolean }>;
   },

@@ -10,7 +10,7 @@
  */
 
 import { isRecord } from '../utils/guards.js';
-import type { DocumentCreator } from './client.js';
+import type { DocumentCreator, TokenCellPositioner } from './client.js';
 import type { ModuleBridge } from './module-bridge.js';
 
 const COMMAND = 'create_documents';
@@ -39,5 +39,26 @@ export function bridgeDocumentCreator(getBridge: () => ModuleBridge | null): Doc
       throw new Error(`The companion module returned an unexpected ${COMMAND} shape`);
     }
     return outcome.created as Array<Record<string, unknown>>;
+  };
+}
+
+/**
+ * A {@link TokenCellPositioner} that asks the companion module (0.12.0+)
+ * where a token goes on a cell, or answers `null` when no such module is
+ * connected.
+ */
+export function bridgeTokenCellPositioner(
+  getBridge: () => ModuleBridge | null,
+): TokenCellPositioner {
+  return async (sceneId, cell, token) => {
+    const bridge = getBridge();
+    if (!bridge?.isConnected() || !bridge.supports('token_cell_position')) {
+      return null;
+    }
+    const outcome = await bridge.send('token_cell_position', { sceneId, ...cell, ...token });
+    if (!isRecord(outcome) || typeof outcome.x !== 'number' || typeof outcome.y !== 'number') {
+      throw new Error('The companion module returned an unexpected token_cell_position shape');
+    }
+    return { x: outcome.x, y: outcome.y };
   };
 }

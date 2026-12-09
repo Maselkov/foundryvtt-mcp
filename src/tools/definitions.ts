@@ -226,8 +226,32 @@ export const actorMutationTools = [
           description:
             'Optional module flags for actor.flags, keyed by module id, e.g. {"my-module": {"key": "value"}} for data a module reads from the new actor',
         },
+        img: {
+          type: 'string',
+          description:
+            "Optional portrait image: a path under FoundryVTT's Data directory (see upload_asset / list_scene_assets) or a URL. Token art is separate (update_prototype_token image).",
+        },
       },
       required: ['name', 'type'],
+    },
+  },
+  {
+    name: 'update_actor',
+    description:
+      "Rename a world actor or change its portrait (the actor's img, shown on its sheet and in the Actors sidebar). Only the fields given change. Use when: giving an actor generated or uploaded art, or renaming it. Do not use when: changing its token's image - use update_prototype_token with image (and updateTokens for tokens already placed); or changing its stats - use update_actor_attributes. " +
+      WRITE_GATE,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        actorId: { type: 'string', description: 'The world actor to change' },
+        name: { type: 'string', description: 'New name' },
+        img: {
+          type: 'string',
+          description:
+            "New portrait image: a path under FoundryVTT's Data directory (see upload_asset) or a URL",
+        },
+      },
+      required: ['actorId'],
     },
   },
   {
@@ -349,7 +373,7 @@ export const compendiumTools = [
   {
     name: 'search_compendium',
     description:
-      'Search FoundryVTT compendium packs by name and metadata; searches all enabled packs unless compendiumId scopes it to one pack. Use when: looking up creatures, items or rules that are not yet present in the world. Do not use when: the document already exists in the world - use search_items or search_world. Requires the REST API module (FOUNDRY_API_KEY); without it the search returns no results instead of failing.',
+      'Search FoundryVTT compendium packs by name and metadata; searches all enabled packs unless compendiumId scopes it to one pack. Use when: looking up creatures, items or rules that are not yet present in the world. Do not use when: the document already exists in the world - use search_items or search_world. Requires the REST API module (FOUNDRY_API_KEY); without it the search returns no results instead of failing - use search_compendium_content (companion module) instead, and get_compendium_document to read an entry.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -624,8 +648,9 @@ export const sceneMutationTools = [
           description: 'Grid cell size in pixels (default 100)',
         },
         gridType: {
-          type: 'number',
-          description: 'Foundry grid type constant (default 1 = square)',
+          type: ['string', 'integer'],
+          description:
+            'Grid layout (default square): "square", "gridless", "hex-odd-r", "hex-even-r", "hex-odd-q", "hex-even-q", or FoundryVTT\'s numbers 0-5',
         },
         gridDistance: {
           type: 'number',
@@ -688,7 +713,7 @@ export const sceneMutationTools = [
   {
     name: 'update_scene',
     description:
-      "Change a scene's own settings: rename it, set the name players see in the navigation bar, show or hide it there, or move it to another Scene folder. Only the fields given change. Use when: renaming a map, tidying the scene list, or hiding a prepared scene from the navigation bar. Do not use when: changing lighting (set_scene_lighting), weather (set_scene_weather), floors and their images (update_level), or which scene players see (switch_scene). " +
+      "Change a scene's own settings: rename it, set the name players see in the navigation bar, show or hide it there, move it to another Scene folder, or change its grid (type - square or one of the four hex layouts - cell size, and the distance a cell stands for). Only the fields given change. Changing the grid moves nothing: placeables keep their pixel positions, so set the grid before placing things. Use when: renaming a map, tidying the scene list, or hiding a prepared scene from the navigation bar. Do not use when: changing lighting (set_scene_lighting), weather (set_scene_weather), floors and their images (update_level), or which scene players see (switch_scene). " +
       WRITE_GATE,
     inputSchema: {
       type: 'object',
@@ -714,6 +739,24 @@ export const sceneMutationTools = [
           type: ['string', 'null'],
           description:
             'Scene folder to move it into, by id or name (see list_folders); "" or null takes it out of its folder',
+        },
+        gridType: {
+          type: ['string', 'integer'],
+          description:
+            'Grid layout: "square", "gridless", "hex-odd-r" / "hex-even-r" (rows of pointy-topped hexes; odd or even rows pushed right), "hex-odd-q" / "hex-even-q" (columns of flat-topped hexes; odd or even columns pushed down). FoundryVTT\'s numbers 0-5 work too.',
+        },
+        gridSize: {
+          type: 'number',
+          description:
+            "Cell size in pixels: the side of a square, or a hex's width across its flat sides (at least 8)",
+        },
+        gridDistance: {
+          type: 'number',
+          description: 'Distance one cell stands for, in gridUnits (e.g. 1 for one Lancer space)',
+        },
+        gridUnits: {
+          type: 'string',
+          description: 'Unit label for gridDistance (e.g. "m", "ft", "")',
         },
       },
       required: ['sceneId'],
@@ -1131,7 +1174,7 @@ export const wallMutationTools = [
   {
     name: 'create_walls',
     description:
-      'Create many walls on a scene in one call. Each entry is a segment (fromCol/fromRow -> toCol/toRow grid vertices, or pixel x1/y1/x2/y2, as create_wall takes), a rect - the closed outline of a block of cells, four walls (e.g. a hard-cover block or a building) - or a path of grid vertices joined in order, with closed to join the last back to the first. type and levels apply per entry. Every entry is checked before anything is sent: one bad entry creates nothing. At most 500 walls per call. Use when: laying out a map - rooms, cover, obstructions - instead of one create_wall call per segment. Do not use when: placing a single wall - create_wall is simpler. ' +
+      'Create many walls on a scene in one call. Each entry is a segment (fromCol/fromRow -> toCol/toRow grid vertices, or pixel x1/y1/x2/y2, as create_wall takes), a rect - the closed outline of a block of cells, four walls (e.g. a hard-cover block or a building) - a path of grid vertices joined in order, with closed to join the last back to the first, or cells - walls around a group of cells, along every side not shared with another listed cell (works on hex grids, where it follows the hex edges). Grid vertices (fromCol..., rect, path) are square-grid only; on hex grids use cells or pixels. type and levels apply per entry. Every entry is checked before anything is sent: one bad entry creates nothing. At most 500 walls per call. Use when: laying out a map - rooms, cover, obstructions - instead of one create_wall call per segment. Do not use when: placing a single wall - create_wall is simpler. ' +
       WRITE_GATE,
     inputSchema: {
       type: 'object',
@@ -1143,7 +1186,7 @@ export const wallMutationTools = [
         walls: {
           type: 'array',
           minItems: 1,
-          description: 'The walls: each entry is a segment, a rect, or a path',
+          description: 'The walls: each entry is a segment, a rect, a path, or cells',
           items: {
             type: 'object',
             properties: {
@@ -1179,6 +1222,16 @@ export const wallMutationTools = [
               closed: {
                 type: 'boolean',
                 description: 'With path: also join the last vertex back to the first',
+              },
+              cells: {
+                type: 'array',
+                description:
+                  'Cells {col, row} to wall in, as a group: walls follow each side not shared with another listed cell (hex edges on hex grids). Same col/row as find_open_cells and gridCol/gridRow.',
+                items: {
+                  type: 'object',
+                  properties: { col: { type: 'integer' }, row: { type: 'integer' } },
+                  required: ['col', 'row'],
+                },
               },
               type: {
                 type: 'string',
@@ -1324,7 +1377,7 @@ export const tileTools = [
   {
     name: 'find_open_cells',
     description:
-      "Scan a scene's grid for cells with no wall crossing them and no existing tile/token already centred there - a placement candidate list for create_tile/spawn_token that needs no screenshot to compute. Restricted to the background image's own extent; the scene's padding margin is never returned as floor. Use when: deciding where to place a new tile or token without visual inspection. Do not use when: you already have a specific target position in mind - this is for open-ended 'somewhere sensible' placement, not for verifying one exact spot.",
+      "Scan a scene's grid (square or hex) for cells with no wall crossing them and no existing tile/token already centred there - a placement candidate list for create_tile/spawn_token that needs no screenshot to compute. Each cell comes with its col/row (what gridCol/gridRow, col/row and cells take) and the pixel centre. Restricted to the background image's own extent; the scene's padding margin is never returned as floor. Use when: deciding where to place a new tile or token without visual inspection. Do not use when: you already have a specific target position in mind - this is for open-ended 'somewhere sensible' placement, not for verifying one exact spot.",
     inputSchema: {
       type: 'object',
       properties: {
@@ -2219,7 +2272,7 @@ export const tokenMutationTools = [
   {
     name: 'move_token',
     description:
-      'Move a token to new x/y pixel coordinates on its scene; the token is located across scenes by id, optionally scoped with sceneId. Coordinates are absolute pixels, not grid squares and not offsets. Use when: repositioning a token to a position the user has given you, or one computed from list_tokens (current positions) and get_scene_info (grid size). Do not use when: repositioning several tokens at once - use move_tokens; or the destination may be blocked by a wall/door - use move_token_pathfind, which routes around them instead of teleporting through. ' +
+      "Move a token to new x/y pixel coordinates on its scene, or onto a grid cell (col/row, which works on square and hex grids); the token is located across scenes by id, optionally scoped with sceneId. x/y are absolute pixels of the token's top-left corner, not grid squares and not offsets. Use when: repositioning a token to a position the user has given you, or one computed from list_tokens (current positions) and get_scene_info (grid size). Do not use when: repositioning several tokens at once - use move_tokens; or the destination may be blocked by a wall/door - use move_token_pathfind, which routes around them instead of teleporting through. " +
       WRITE_GATE,
     inputSchema: {
       type: 'object',
@@ -2235,18 +2288,27 @@ export const tokenMutationTools = [
         },
         x: {
           type: 'number',
-          description: 'Target x pixel coordinate on the scene',
+          description: "Target x pixel coordinate of the token's top-left corner (or give col/row)",
         },
         y: {
           type: 'number',
-          description: 'Target y pixel coordinate on the scene',
+          description: "Target y pixel coordinate of the token's top-left corner (or give col/row)",
+        },
+        col: {
+          type: 'integer',
+          description:
+            "Instead of x/y: the grid cell to put the token on (same col/row as find_open_cells). On hex grids the token is centred on that hex; on square grids it is the token's top-left cell.",
+        },
+        row: {
+          type: 'integer',
+          description: 'Instead of x/y: the grid cell row (with col)',
         },
         sceneId: {
           type: 'string',
           description: 'Optional Scene ID to scope the token lookup',
         },
       },
-      required: ['tokenId', 'x', 'y'],
+      required: ['tokenId'],
     },
   },
   {
@@ -2287,7 +2349,7 @@ export const tokenMutationTools = [
   {
     name: 'spawn_token',
     description:
-      "Place a new token for an existing actor onto a scene at given x/y pixel coordinates, defaulting to the active scene when sceneId is omitted. Base display fields (texture, size, vision) are seeded from the actor's prototypeToken. Use when: a creature, NPC, or reinforcement needs to appear on the map. Do not use when: repositioning a token that is already on the scene - use move_token. " +
+      "Place a new token for an existing actor onto a scene at given x/y pixel coordinates or on a grid cell (col/row; on hex grids the token is centred on the hex), defaulting to the active scene when sceneId is omitted. Base display fields (texture, size, vision) are seeded from the actor's prototypeToken. Use when: a creature, NPC, or reinforcement needs to appear on the map. Do not use when: repositioning a token that is already on the scene - use move_token. " +
       CLIENT_CREATE_NOTE +
       WRITE_GATE,
     inputSchema: {
@@ -2304,11 +2366,20 @@ export const tokenMutationTools = [
         },
         x: {
           type: 'number',
-          description: 'Target x pixel coordinate on the scene',
+          description: "Target x pixel coordinate of the token's top-left corner (or give col/row)",
         },
         y: {
           type: 'number',
-          description: 'Target y pixel coordinate on the scene',
+          description: "Target y pixel coordinate of the token's top-left corner (or give col/row)",
+        },
+        col: {
+          type: 'integer',
+          description:
+            "Instead of x/y: the grid cell to put the token on (same col/row as find_open_cells). On hex grids the token is centred on that hex; on square grids it is the token's top-left cell.",
+        },
+        row: {
+          type: 'integer',
+          description: 'Instead of x/y: the grid cell row (with col)',
         },
         sceneId: {
           type: 'string',
@@ -2324,7 +2395,7 @@ export const tokenMutationTools = [
         },
         ...TOKEN_APPEARANCE_PROPERTIES,
       },
-      required: ['actorId', 'x', 'y'],
+      required: ['actorId'],
     },
   },
   {
@@ -2407,11 +2478,20 @@ export const tokenMutationTools = [
         },
         x: {
           type: 'number',
-          description: 'Target x pixel coordinate on the scene',
+          description: "Target x pixel coordinate of the token's top-left corner (or give col/row)",
         },
         y: {
           type: 'number',
-          description: 'Target y pixel coordinate on the scene',
+          description: "Target y pixel coordinate of the token's top-left corner (or give col/row)",
+        },
+        col: {
+          type: 'integer',
+          description:
+            "Instead of x/y: the grid cell to put the token on (same col/row as find_open_cells). On hex grids the token is centred on that hex; on square grids it is the token's top-left cell.",
+        },
+        row: {
+          type: 'integer',
+          description: 'Instead of x/y: the grid cell row (with col)',
         },
         sceneId: {
           type: 'string',
@@ -2423,7 +2503,7 @@ export const tokenMutationTools = [
           default: true,
         },
       },
-      required: ['tokenId', 'x', 'y'],
+      required: ['tokenId'],
     },
   },
   {
@@ -2446,11 +2526,22 @@ export const tokenMutationTools = [
               },
               x: {
                 type: 'number',
-                description: 'Target x pixel coordinate on the scene',
+                description:
+                  "Target x pixel coordinate of the token's top-left corner (or give col/row)",
               },
               y: {
                 type: 'number',
-                description: 'Target y pixel coordinate on the scene',
+                description:
+                  "Target y pixel coordinate of the token's top-left corner (or give col/row)",
+              },
+              col: {
+                type: 'integer',
+                description:
+                  "Instead of x/y: the grid cell to put the token on (same col/row as find_open_cells). On hex grids the token is centred on that hex; on square grids it is the token's top-left cell.",
+              },
+              row: {
+                type: 'integer',
+                description: 'Instead of x/y: the grid cell row (with col)',
               },
               sceneId: {
                 type: 'string',
@@ -2474,7 +2565,7 @@ export const tokenMutationTools = [
                   "FoundryVTT v14: also move the token to this scene level (id or name, see list_levels); it stands on that level's floor. Not with pathfind, which routes within the token's own level.",
               },
             },
-            required: ['tokenId', 'x', 'y'],
+            required: ['tokenId'],
           },
           minItems: 1,
         },
@@ -3280,7 +3371,7 @@ export const moduleBridgeTools = [
   {
     name: 'capture_scene',
     description:
-      "Screenshot a scene as seen on the GM's canvas, with a grid coordinate overlay (column,row per cell) burned in for spatial reasoning. By default the active scene; give sceneId and/or level (FoundryVTT v14) to capture another scene or floor - only the connector's own hidden GM view switches for the capture, players are not moved (needs companion module 0.8.0 or later). Framing (module 0.9.0+): with no area/center/zoom the whole scene is fitted; area fits a block of cells, center/zoom pan and zoom. The reply says which columns and rows are in frame; on large scenes labels may skip cells, so frame an area to read them all. Requires the companion Foundry module to be installed, enabled, and connected - fails with a clear error otherwise. Use when: you need to see a map layout, token positions, or lighting to reason about it. Do not use when: you just need scene metadata (dimensions, darkness) - use get_scene_info, which needs no module.",
+      "Screenshot a scene as seen on the GM's canvas, with a grid coordinate overlay (column,row per cell) burned in for spatial reasoning. On hex scenes (module 0.12.0+) each hex is outlined and labelled at its centre; these col/row are the ones gridCol/gridRow, col/row and cells take. By default the active scene; give sceneId and/or level (FoundryVTT v14) to capture another scene or floor - only the connector's own hidden GM view switches for the capture, players are not moved (needs companion module 0.8.0 or later). Framing (module 0.9.0+): with no area/center/zoom the whole scene is fitted; area fits a block of cells, center/zoom pan and zoom. The reply says which columns and rows are in frame; on large scenes labels may skip cells, so frame an area to read them all. Requires the companion Foundry module to be installed, enabled, and connected - fails with a clear error otherwise. Use when: you need to see a map layout, token positions, or lighting to reason about it. Do not use when: you just need scene metadata (dimensions, darkness) - use get_scene_info, which needs no module.",
     inputSchema: {
       type: 'object',
       properties: {
@@ -3341,9 +3432,35 @@ export const moduleBridgeTools = [
     },
   },
   {
+    name: 'get_compendium_document',
+    description:
+      'Read one compendium entry in full through the companion module - an item\'s rules text and stats, an actor\'s statblock and items, a journal\'s pages - without importing it into the world. Find it by documentId, or by its exact name (module 0.12.0+). Any game system: the system data comes back as path: value lines with HTML stripped; raw returns the document JSON. No REST API key needed. Use when: you need what a compendium item, weapon, system, talent or creature actually says. Do not use when: you only know part of the name - search_compendium_content (packType "Item", "Actor", ...) finds it first.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        packId: {
+          type: 'string',
+          description:
+            'The pack, e.g. "world.mech-items" or "lancer.core_weapons" (see search_compendium_content)',
+        },
+        documentId: { type: 'string', description: "The entry's id" },
+        name: {
+          type: 'string',
+          description:
+            "Instead of documentId: the entry's exact name, case-insensitive (module 0.12.0+)",
+        },
+        raw: {
+          type: 'boolean',
+          description: 'Return the document as JSON instead of readable lines (default false)',
+        },
+      },
+      required: ['packId'],
+    },
+  },
+  {
     name: 'search_compendium_content',
     description:
-      'Search compendium packs by name and journal entry text content using the browser-rendered Foundry session. Returns pack IDs, document IDs, names, and text snippet matches. Requires the companion Foundry module to be installed, enabled, and connected. Use when: looking up rules or items in compendiums.',
+      'Search compendium packs by name and journal entry text content using the browser-rendered Foundry session. Returns pack IDs, document IDs, names, and text snippet matches. Searches journal packs by default: set packType to "Item" or "Actor" for item or actor packs (names only). Read a match in full with get_compendium_document. Requires the companion Foundry module to be installed, enabled, and connected; no REST API key needed. Use when: looking up rules or items in compendiums.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -3793,7 +3910,7 @@ export const regionTools = [
   {
     name: 'create_region',
     description:
-      'Create a new Scene Region with shapes and/or automated behaviors (FoundryVTT v12+). Shapes use pixel coordinates (use get_scene_info/find_open_cells to convert from grid cells). Documented behaviors include teleportToken ({ destination: <region UUID> }), displayScrollingText ({ text, color, visibility }), adjustDarknessLevel ({ mode, modifier }), and pauseGame ({ once }); custom system/module behavior types pass through untouched. ' +
+      'Create a new Scene Region with shapes and/or automated behaviors (FoundryVTT v12+). Shapes are pixel rectangles, circles and polygons, or whole grid cells: cells (a list of {col, row}) or ring (every cell from innerRadius to radius steps from a centre cell - innerRadius 0 fills it, e.g. "within 3 of the reactor"). Cell shapes follow the scene grid, square or hex, so use them on hex maps rather than working out hex corners. Documented behaviors include teleportToken ({ destination: <region UUID> }), displayScrollingText ({ text, color, visibility }), adjustDarknessLevel ({ mode, modifier }), and pauseGame ({ once }); custom system/module behavior types pass through untouched. ' +
       WRITE_GATE,
     inputSchema: {
       type: 'object',
@@ -3827,16 +3944,37 @@ export const regionTools = [
         },
         shapes: {
           type: 'array',
-          description: 'Pixel-coordinate geometric shapes defining the region boundary',
+          description:
+            'Shapes making up the region: pixel rectangle/circle/polygon, or grid cells (cells, ring)',
           items: {
             type: 'object',
             properties: {
-              type: { type: 'string', enum: ['rectangle', 'circle', 'polygon'] },
-              x: { type: 'number' },
-              y: { type: 'number' },
-              width: { type: 'number' },
-              height: { type: 'number' },
-              radius: { type: 'number' },
+              type: { type: 'string', enum: ['rectangle', 'circle', 'polygon', 'cells', 'ring'] },
+              x: { type: 'number', description: 'rectangle/circle: pixels' },
+              y: { type: 'number', description: 'rectangle/circle: pixels' },
+              width: { type: 'number', description: 'rectangle: pixels' },
+              height: { type: 'number', description: 'rectangle: pixels' },
+              radius: {
+                type: 'number',
+                description:
+                  'circle: radius in pixels. ring: outer radius in cells (steps from col/row)',
+              },
+              cells: {
+                type: 'array',
+                description: 'cells: the grid cells {col, row} to cover',
+                items: {
+                  type: 'object',
+                  properties: { col: { type: 'integer' }, row: { type: 'integer' } },
+                  required: ['col', 'row'],
+                },
+              },
+              col: { type: 'integer', description: 'ring: centre cell column' },
+              row: { type: 'integer', description: 'ring: centre cell row' },
+              innerRadius: {
+                type: 'integer',
+                description:
+                  'ring: cells closer than this to the centre are left out (default 0, a filled area)',
+              },
               points: {
                 type: 'array',
                 items: { type: 'number' },

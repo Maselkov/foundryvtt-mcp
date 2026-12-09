@@ -4,7 +4,9 @@ import type { FoundryClient } from '../../../foundry/client.js';
 import { ModuleBridge } from '../../../foundry/module-bridge.js';
 import { refusalError } from '../../../utils/refusal.js';
 import {
+  dataLines,
   handleGetActorStats,
+  handleGetCompendiumDocument,
   handleGetDocumentSchema,
   handleRollAndPost,
   handleSearchCompendiumContent,
@@ -417,5 +419,100 @@ describe('handleGetActorStats', () => {
     await expect(handleGetActorStats({ actorId: ACTOR }, buildClient(), null)).rejects.toThrow(
       /module bridge is disabled/,
     );
+  });
+});
+
+describe('handleGetCompendiumDocument', () => {
+  function buildBridge(
+    sendImpl: (type: string, params: Record<string, unknown>) => unknown,
+    supports = true,
+  ) {
+    return {
+      send: vi.fn(sendImpl),
+      supports: vi.fn(() => supports),
+    } as unknown as ModuleBridge;
+  }
+
+  it("reads an item by name as readable lines, any system's fields", async () => {
+    const bridge = buildBridge(() => ({
+      packId: 'world.mech-items',
+      packLabel: 'Mech Items',
+      documentName: 'Item',
+      document: {
+        _id: 'itemAAAAAAAAAAAA',
+        name: 'Siege Ram',
+        type: 'mech_weapon',
+        system: {
+          effect: '<p>On hit, the target is <b>knocked Prone</b>.</p>',
+          profiles: [
+            { range: [{ type: 'Threat', val: 1 }], damage: [{ type: 'Kinetic', val: '1d6+2' }] },
+          ],
+          tags: [],
+          note: '',
+          loaded: true,
+        },
+      },
+    }));
+    const result = await handleGetCompendiumDocument(
+      { packId: 'world.mech-items', name: 'siege ram' },
+      bridge,
+    );
+    const text = result.content[0].text;
+    expect(bridge.send).toHaveBeenCalledWith('get_compendium_entry', {
+      packId: 'world.mech-items',
+      name: 'siege ram',
+    });
+    expect(text).toContain('**Siege Ram** (mech_weapon)');
+    expect(text).toContain('**Pack:** Mech Items (world.mech-items), Item');
+    expect(text).toContain('system.effect: On hit, the target is knocked Prone.');
+    expect(text).toContain('system.profiles[0].damage[0].val: 1d6+2');
+    expect(text).toContain('system.loaded: true');
+    expect(text).not.toContain('system.note');
+    expect(text).not.toContain('system.tags');
+  });
+
+  it("reads journal pages and lists an actor's items", async () => {
+    const bridge = buildBridge(() => ({
+      packLabel: 'Rules',
+      document: {
+        _id: 'jAAAAAAAAAAAAAAA',
+        name: 'Cover',
+        pages: [
+          { name: 'Hard cover', text: { content: '<p>+2 difficulty&nbsp;to ranged attacks</p>' } },
+        ],
+        items: [{ name: 'Fist', type: 'npc_feature' }],
+      },
+    }));
+    const text = (
+      await handleGetCompendiumDocument(
+        { packId: 'x.rules', documentId: 'jAAAAAAAAAAAAAAA' },
+        bridge,
+      )
+    ).content[0].text;
+    expect(text).toContain('### Hard cover\n+2 difficulty to ranged attacks');
+    expect(text).toContain('**Items (1):** Fist (npc_feature)');
+  });
+
+  it('falls back to get_compendium_document by id on older modules, and asks for the id by name', async () => {
+    const bridge = buildBridge(
+      () => ({ _id: 'iAAAAAAAAAAAAAAA', name: 'Thing', system: {} }),
+      false,
+    );
+    await handleGetCompendiumDocument({ packId: 'p.q', documentId: 'iAAAAAAAAAAAAAAA' }, bridge);
+    expect(bridge.send).toHaveBeenCalledWith('get_compendium_document', {
+      packId: 'p.q',
+      documentId: 'iAAAAAAAAAAAAAAA',
+    });
+    await expect(
+      handleGetCompendiumDocument({ packId: 'p.q', name: 'Thing' }, bridge),
+    ).rejects.toThrow(/module 0.12.0/);
+    await expect(handleGetCompendiumDocument({ packId: 'p.q' }, bridge)).rejects.toThrow(McpError);
+  });
+
+  it('flattens nested data and skips empty values', () => {
+    expect(dataLines({ a: { b: [1, { c: '' }], d: null }, e: 'x' }, 'system')).toEqual([
+      'system.a.b[0]: 1',
+      'system.e: x',
+    ]);
   });
 });

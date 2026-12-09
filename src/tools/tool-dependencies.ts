@@ -72,6 +72,7 @@ const SOCKET_TOOLS = [
   // Writes (Socket.IO modifyDocument).
   'update_actor_attributes',
   'create_world_actor',
+  'update_actor',
   'create_full_actor',
   'delete_world_actor',
   'update_actor_item',
@@ -153,6 +154,7 @@ const TOOL_DEPENDENCIES: ReadonlyMap<string, ToolDependency> = new Map<string, T
   ['capture_scene', 'bridge'],
   ['get_document_schema', 'bridge'],
   ['search_compendium_content', 'bridge'],
+  ['get_compendium_document', 'bridge'],
   ['get_targets', 'bridge'],
   ['roll_and_post', 'bridge'],
   ['set_target', 'bridge'],

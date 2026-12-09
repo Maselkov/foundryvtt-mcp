@@ -86,10 +86,11 @@ export async function handleCreateWorldActor(
     system?: Record<string, unknown>;
     folder?: string;
     flags?: Record<string, unknown>;
+    img?: string;
   },
   foundryClient: FoundryClient,
 ) {
-  const { name, type, system, folder, flags } = args;
+  const { name, type, system, folder, flags, img } = args;
 
   if (!name || typeof name !== 'string') {
     throw new McpError(ErrorCode.InvalidParams, 'name is required and must be a string');
@@ -99,7 +100,9 @@ export async function handleCreateWorldActor(
   }
 
   return withToolError('create world actor', async () => {
-    const actor = await foundryClient.createWorldActor(name, type, system, folder, flags);
+    const actor = await foundryClient.createWorldActor(name, type, system, folder, flags, img);
+    const portrait =
+      typeof actor.img === 'string' && img !== undefined ? `\n**Portrait:** ${actor.img}` : '';
 
     return {
       content: [
@@ -108,10 +111,44 @@ export async function handleCreateWorldActor(
           text: `🎭 **Actor Created**
 **Name:** ${actor.name}
 **Type:** ${actor.type}
-**ID:** ${actor._id}${createdViaLine(foundryClient)}`,
+**ID:** ${actor._id}${portrait}${createdViaLine(foundryClient)}`,
         },
       ],
     };
+  });
+}
+
+/**
+ * Handles renaming a world actor or changing its portrait.
+ */
+export async function handleUpdateActor(
+  args: { actorId: string; name?: string; img?: string },
+  foundryClient: FoundryClient,
+) {
+  const { actorId, name, img } = args;
+  if (!actorId || typeof actorId !== 'string') {
+    throw new McpError(ErrorCode.InvalidParams, 'actorId is required and must be a string');
+  }
+  if (name === undefined && img === undefined) {
+    throw new McpError(ErrorCode.InvalidParams, 'Give name or img');
+  }
+  return withToolError('update actor', async () => {
+    const oldName = foundryClient.getWorldData()?.actors.find((a) => a._id === actorId)?.name;
+    const sent = await foundryClient.updateActor(actorId, {
+      ...(name !== undefined ? { name } : {}),
+      ...(img !== undefined ? { img } : {}),
+    });
+    const lines = ['🎭 **Actor Updated**', `**Actor:** ${oldName ?? actorId} (${actorId})`];
+    if (sent.name !== undefined) {
+      lines.push(`**Name:** ${sent.name}`);
+    }
+    if (sent.img !== undefined) {
+      lines.push(
+        `**Portrait:** ${sent.img}`,
+        'Token art is separate: update_prototype_token with image (and updateTokens) changes it.',
+      );
+    }
+    return { content: [{ type: 'text', text: lines.join('\n') }] };
   });
 }
 

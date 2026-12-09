@@ -32,6 +32,7 @@ const FIT_MARGIN = 0.96;
  * @returns {{overlay: PIXI.Container, step: number}}
  */
 function addGridOverlay(visible, scale) {
+  if (canvas.grid?.isHexagonal) return addHexGridOverlay(visible, scale);
   const gridSize = canvas.scene.grid.size;
   const dims = canvas.scene.dimensions;
   const cellPx = gridSize * scale;
@@ -93,6 +94,59 @@ function addGridOverlay(visible, scale) {
   return { overlay, step };
 }
 
+/**
+ * The hex-grid version of addGridOverlay: each hex of the scene outlined,
+ * with its `col,row` label at its centre.
+ */
+function addHexGridOverlay(visible, scale) {
+  const grid = canvas.grid;
+  const dims = canvas.scene.dimensions;
+  const gridSize = grid.size;
+  const cellPx = gridSize * scale;
+  const step = Math.max(1, Math.ceil(MIN_LABEL_CELL_PX / cellPx));
+  const fontSize = Math.min(
+    Math.max(Math.round(gridSize * FONT_SIZE_RATIO), Math.ceil(MIN_LABEL_PX / scale)),
+    Math.round(gridSize * step * 0.3),
+  );
+
+  const overlay = new PIXI.Container();
+  overlay.name = 'ompMcpGridOverlay';
+  const lines = new PIXI.Graphics();
+  lines.lineStyle(1 / Math.min(scale, 1), 0xffffff, LINE_ALPHA);
+  const style = new PIXI.TextStyle({
+    fontFamily: 'Arial',
+    fontSize,
+    fill: 0xffffff,
+    stroke: 0x000000,
+    strokeThickness: Math.max(MIN_STROKE, Math.round(fontSize * STROKE_RATIO)),
+    letterSpacing: 0,
+  });
+  const inScene = ({ x, y }) =>
+    x >= dims.sceneX &&
+    x < dims.sceneX + dims.sceneWidth &&
+    y >= dims.sceneY &&
+    y < dims.sceneY + dims.sceneHeight;
+
+  for (let row = visible.fromRow; row <= visible.toRow; row++) {
+    for (let col = visible.fromCol; col <= visible.toCol; col++) {
+      const center = grid.getCenterPoint({ i: row, j: col });
+      if (!inScene(center)) continue;
+      const vertices = grid.getVertices({ i: row, j: col });
+      lines.drawPolygon(vertices.flatMap((v) => [v.x, v.y]));
+      if (col % step !== 0 || row % step !== 0) continue;
+      const text = new PIXI.Text(`${col},${row}`, style);
+      text.anchor.set(0.5);
+      text.x = center.x;
+      text.y = center.y;
+      text.alpha = TEXT_ALPHA;
+      overlay.addChild(text);
+    }
+  }
+  overlay.addChildAt(lines, 0);
+  canvas.stage.addChild(overlay);
+  return { overlay, step };
+}
+
 function finiteNumber(value, name) {
   if (value === undefined || value === null) return undefined;
   if (typeof value !== 'number' || !Number.isFinite(value)) {
@@ -130,6 +184,18 @@ function requestedView(params) {
     if (width <= 0 || height <= 0) {
       throw new Error('area width and height must be greater than 0');
     }
+    if (canvas.grid?.isHexagonal) {
+      // Frame the centres of the block's corner hexes, plus one hex around them
+      const a = canvas.grid.getCenterPoint({ i: row, j: col });
+      const b = canvas.grid.getCenterPoint({ i: row + height - 1, j: col + width - 1 });
+      const spanX = Math.abs(b.x - a.x) + canvas.grid.sizeX;
+      const spanY = Math.abs(b.y - a.y) + canvas.grid.sizeY;
+      return {
+        x: (a.x + b.x) / 2,
+        y: (a.y + b.y) / 2,
+        scale: FIT_MARGIN * Math.min(W / spanX, H / spanY),
+      };
+    }
     return {
       x: (col + width / 2) * g,
       y: (row + height / 2) * g,
@@ -141,9 +207,13 @@ function requestedView(params) {
     const hasCenter = center && typeof center === 'object';
     const col = hasCenter ? finiteNumber(center.col, 'center.col') : undefined;
     const row = hasCenter ? finiteNumber(center.row, 'center.row') : undefined;
+    const cellCenter =
+      col !== undefined && row !== undefined && canvas.grid?.isHexagonal
+        ? canvas.grid.getCenterPoint({ i: row, j: col })
+        : null;
     return {
-      x: col !== undefined ? (col + 0.5) * g : dims.sceneX + dims.sceneWidth / 2,
-      y: row !== undefined ? (row + 0.5) * g : dims.sceneY + dims.sceneHeight / 2,
+      x: cellCenter?.x ?? (col !== undefined ? (col + 0.5) * g : dims.sceneX + dims.sceneWidth / 2),
+      y: cellCenter?.y ?? (row !== undefined ? (row + 0.5) * g : dims.sceneY + dims.sceneHeight / 2),
       scale: zoom ?? dims.scale.default,
     };
   }
@@ -155,6 +225,22 @@ function requestedView(params) {
   };
 }
 
+/** The hex cells a pixel rectangle touches, one cell of margin included. */
+function hexCellRange(x0, y0, x1, y1) {
+  const corners = [
+    canvas.grid.getOffset({ x: x0, y: y0 }),
+    canvas.grid.getOffset({ x: x1, y: y0 }),
+    canvas.grid.getOffset({ x: x0, y: y1 }),
+    canvas.grid.getOffset({ x: x1, y: y1 }),
+  ];
+  return {
+    fromCol: Math.min(...corners.map((o) => o.j)) - 1,
+    fromRow: Math.min(...corners.map((o) => o.i)) - 1,
+    toCol: Math.max(...corners.map((o) => o.j)) + 1,
+    toRow: Math.max(...corners.map((o) => o.i)) + 1,
+  };
+}
+
 /** The grid cells the current view shows, at least partly. */
 function visibleCells() {
   const g = canvas.dimensions.size;
@@ -162,6 +248,7 @@ function visibleCells() {
   const halfW = window.innerWidth / (2 * scale);
   const halfH = window.innerHeight / (2 * scale);
   const { x, y } = canvas.stage.pivot;
+  if (canvas.grid?.isHexagonal) return hexCellRange(x - halfW, y - halfH, x + halfW, y + halfH);
   return {
     fromCol: Math.floor((x - halfW) / g),
     fromRow: Math.floor((y - halfH) / g),
@@ -174,6 +261,15 @@ function visibleCells() {
 function clipToScene(cells) {
   const g = canvas.dimensions.size;
   const d = canvas.dimensions;
+  if (canvas.grid?.isHexagonal) {
+    const scene = hexCellRange(d.sceneX, d.sceneY, d.sceneX + d.sceneWidth, d.sceneY + d.sceneHeight);
+    return {
+      fromCol: Math.max(cells.fromCol, scene.fromCol),
+      fromRow: Math.max(cells.fromRow, scene.fromRow),
+      toCol: Math.min(cells.toCol, scene.toCol),
+      toRow: Math.min(cells.toRow, scene.toRow),
+    };
+  }
   return {
     fromCol: Math.max(cells.fromCol, Math.floor(d.sceneX / g)),
     fromRow: Math.max(cells.fromRow, Math.floor(d.sceneY / g)),

@@ -25,6 +25,8 @@ import { authenticateFoundry, NoActiveWorldError, sessionSocketOptions } from '.
 import { evaluateDiceFormula } from './dice-formula.js';
 import type { EventFilter, EventReadResult } from './event-log.js';
 import { summarizeDocumentBroadcast, WorldEventLog } from './event-log.js';
+import * as geo from './grid-geometry.js';
+import { GRID_TYPE_NAMES } from './grid-geometry.js';
 import { JournalConflictFile } from './journal-conflicts.js';
 import { JournalHistory } from './journal-history.js';
 import {
@@ -181,6 +183,8 @@ export interface WallBatchEntry extends WallSegmentInput {
   path?: Array<{ col: number; row: number }>;
   /** With path: also join the last vertex back to the first. */
   closed?: boolean;
+  /** Cells to wall in: walls go along every side not shared with another listed cell. Any grid. */
+  cells?: Array<{ col: number; row: number }>;
 }
 
 /** Grid spaces to add (negative: crop) on each side of a scene, for resize_scene. */
@@ -287,6 +291,42 @@ function shiftShape(
   return `a shape of unknown type "${type}"`;
 }
 
+/** An actor portrait path: an image file (Data-relative or a URL). */
+function portraitPath(value: unknown): string {
+  const path = typeof value === 'string' ? value.trim() : '';
+  if (!/\.(webp|png|jpe?g|gif|svg|avif)$/i.test(path)) {
+    throw new Error(
+      `img must be an image file path (webp, png, jpg, gif, svg, avif): ${String(value)}`,
+    );
+  }
+  return path;
+}
+
+/** A cell's centre on a scene's grid, rounded to whole pixels as FoundryVTT stores positions. */
+function cellPoint(scene: unknown, col: number, row: number): { x: number; y: number } {
+  const p = geo.cellCenter(geo.gridOf(scene), { col, row });
+  return { x: Math.round(p.x), y: Math.round(p.y) };
+}
+
+/** A grid type given as a `CONST.GRID_TYPES` number or a name such as "hex-odd-r". */
+export function parseGridType(value: unknown): number {
+  if (typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 5) {
+    return value;
+  }
+  if (typeof value === 'string') {
+    const key = value.trim().toLowerCase();
+    if (key in GRID_TYPE_NAMES) {
+      return GRID_TYPE_NAMES[key] as number;
+    }
+    if (/^[0-5]$/.test(key)) {
+      return Number(key);
+    }
+  }
+  throw new Error(
+    `Unknown grid type ${JSON.stringify(value)}: use ${Object.keys(GRID_TYPE_NAMES).join(', ')} (or 0-5)`,
+  );
+}
+
 /** Foundry's padding offset in pixels for one dimension (square and gridless grids). */
 function paddingOffset(length: number, padding: number, size: number): number {
   return Math.ceil(padding * length * (1 / size)) * size;
@@ -296,11 +336,11 @@ function paddingOffset(length: number, padding: number, size: number): number {
 const MAX_BATCH_WALLS = 500;
 
 /** The segments a create_walls entry stands for, in grid vertices or pixels. */
-function expandWallEntry(entry: WallBatchEntry): WallSegmentInput[] {
+function expandWallEntry(entry: WallBatchEntry, grid: geo.GridSpec): WallSegmentInput[] {
   if (!entry || typeof entry !== 'object') {
     throw new Error('must be an object');
   }
-  const { rect, path, closed, levels, type, door } = entry;
+  const { rect, path, closed, levels, type, door, cells } = entry;
   const shared = {
     ...(levels !== undefined ? { levels } : {}),
     ...(type !== undefined ? { type } : {}),
@@ -323,6 +363,32 @@ function expandWallEntry(entry: WallBatchEntry): WallSegmentInput[] {
     }
     return segments;
   };
+  if (cells !== undefined) {
+    if (rect !== undefined || path !== undefined) {
+      throw new Error('give one of cells, rect or path');
+    }
+    if (!Array.isArray(cells) || cells.length === 0) {
+      throw new Error('cells needs at least one {col, row}');
+    }
+    const list = cells.map((c, i) => {
+      if (!c || !Number.isInteger(c.col) || !Number.isInteger(c.row)) {
+        throw new Error(`cells[${i}] needs whole-number col and row`);
+      }
+      return { col: c.col, row: c.row };
+    });
+    return geo.cellsOutline(grid, list).map(([a, b]) => ({
+      ...shared,
+      x1: Math.round(a.x),
+      y1: Math.round(a.y),
+      x2: Math.round(b.x),
+      y2: Math.round(b.y),
+    }));
+  }
+  if ((rect !== undefined || path !== undefined) && geo.isHex(grid)) {
+    throw new Error(
+      'rect and path use square-grid vertices; on a hex grid give cells (walls around those hexes) or pixel x1/y1/x2/y2',
+    );
+  }
   if (rect !== undefined) {
     if (path !== undefined) {
       throw new Error('give rect or path, not both');
@@ -376,6 +442,13 @@ export interface SceneChanges {
   navName?: string;
   navigation?: boolean;
   folder?: string | null;
+  /** Grid type: a FoundryVTT `CONST.GRID_TYPES` number or a name ("square", "hex-odd-r", ...) */
+  gridType?: number | string;
+  /** Cell size in pixels: a square's side, or a hex's width across its flat sides */
+  gridSize?: number;
+  /** Distance one cell stands for, in gridUnits */
+  gridDistance?: number;
+  gridUnits?: string;
 }
 
 export interface LevelInput {
@@ -1346,6 +1419,17 @@ export type DocumentCreator = (
   parentUuid?: string,
 ) => Promise<Array<Record<string, unknown>> | null>;
 
+/**
+ * Asks a FoundryVTT client where a new token of this size and shape sits
+ * when centred on a cell (hex tokens bigger than one cell, whose shape
+ * decides it). Resolves null when no client can answer.
+ */
+export type TokenCellPositioner = (
+  sceneId: string,
+  cell: { col: number; row: number },
+  token: { width: number; height: number; shape?: number },
+) => Promise<{ x: number; y: number } | null>;
+
 /** Who made the last actor or token: a FoundryVTT client, or the server socket. */
 export type CreatedVia = 'client' | 'socket';
 
@@ -1372,6 +1456,8 @@ export class FoundryClient {
   private worldData: WorldData | null = null;
   /** See {@link setDocumentCreator}. */
   private documentCreator: DocumentCreator | null = null;
+  /** See {@link setTokenCellPositioner}. */
+  private tokenCellPositioner: TokenCellPositioner | null = null;
   /** How the last {@link createInClient} call created its documents. */
   private lastCreatedVia: CreatedVia | null = null;
   /** Set when the socket drops with a cache still loaded (laurigates/foundryvtt-mcp#217). */
@@ -3172,6 +3258,7 @@ export class FoundryClient {
     system?: Record<string, unknown>,
     folder?: string,
     flags?: Record<string, unknown>,
+    img?: string,
   ): Promise<WorldActor> {
     this.assertWriteable();
     if (!name || typeof name !== 'string') {
@@ -3196,8 +3283,49 @@ export class FoundryClient {
     if (flags) {
       data.flags = flags;
     }
+    if (img !== undefined) {
+      data.img = portraitPath(img);
+    }
     const result = await this.createInClient('Actor', [data]);
     return result[0] as WorldActor;
+  }
+
+  /**
+   * Renames a world actor or changes its portrait (`img`). The prototype
+   * token's image is separate: see {@link updatePrototypeToken}.
+   *
+   * @returns the fields sent
+   */
+  async updateActor(
+    actorId: string,
+    changes: { name?: string; img?: string },
+  ): Promise<{ name?: string; img?: string }> {
+    this.assertWriteable();
+    if (!FOUNDRY_ID_PATTERN.test(actorId)) {
+      throw new Error(`Invalid actorId format: ${actorId}`);
+    }
+    if (this.worldData && !this.worldData.actors.some((a) => a._id === actorId)) {
+      throw new Error(`Actor not found: ${actorId}`);
+    }
+    const update: { name?: string; img?: string } = {};
+    if (changes.name !== undefined) {
+      const name = typeof changes.name === 'string' ? changes.name.trim() : '';
+      if (!name) {
+        throw new Error('name must be a non-empty string');
+      }
+      update.name = name;
+    }
+    if (changes.img !== undefined) {
+      update.img = portraitPath(changes.img);
+    }
+    if (Object.keys(update).length === 0) {
+      throw new Error('Give name or img');
+    }
+    await this.modifyDocument('Actor', 'update', {
+      updates: [{ _id: actorId, ...update }],
+      diff: true,
+    });
+    return update;
   }
 
   /**
@@ -3590,6 +3718,78 @@ export class FoundryClient {
    */
   setDocumentCreator(creator: DocumentCreator | null): void {
     this.documentCreator = creator;
+  }
+
+  /** Where big hex tokens go on a cell (see {@link TokenCellPositioner}). */
+  setTokenCellPositioner(positioner: TokenCellPositioner | null): void {
+    this.tokenCellPositioner = positioner;
+  }
+
+  /**
+   * The top-left position that moves a placed token onto a grid cell: the
+   * cell under its centre on hex grids, its top-left cell on square ones.
+   * A hex token bigger than one cell moves by the distance between cell
+   * centres, which keeps it lined up with the grid as it was.
+   */
+  tokenPositionOnCell(
+    sceneId: string,
+    tokenId: string,
+    cell: { col: number; row: number },
+  ): { x: number; y: number } {
+    const scene = this.requireScene(sceneId);
+    const grid = geo.gridOf(scene);
+    if (grid.type === geo.GRID_TYPES.GRIDLESS) {
+      throw new Error(`${scene.name} is gridless: give x and y in pixels`);
+    }
+    const token = (Array.isArray(scene.tokens) ? scene.tokens : []).find(
+      (t) => (t as { _id?: string })._id === tokenId,
+    ) as Record<string, unknown> | undefined;
+    if (!token) {
+      throw new Error(`Token not found: ${tokenId} on scene ${scene.name}`);
+    }
+    const current = {
+      x: Number(token.x ?? 0),
+      y: Number(token.y ?? 0),
+      width: Number(token.width ?? 1) || 1,
+      height: Number(token.height ?? 1) || 1,
+    };
+    const exact = geo.tokenPositionForCell(grid, cell, current.width, current.height);
+    if (exact) {
+      return { x: Math.round(exact.x), y: Math.round(exact.y) };
+    }
+    const from = geo.cellCenter(grid, geo.tokenCell(grid, current));
+    const to = geo.cellCenter(grid, cell);
+    return { x: Math.round(current.x + to.x - from.x), y: Math.round(current.y + to.y - from.y) };
+  }
+
+  /**
+   * The top-left position for a new token of this size on a grid cell.
+   * Hex tokens bigger than one cell need a FoundryVTT client (the companion
+   * module) to work out their shape.
+   */
+  async tokenPositionForNewCell(
+    sceneId: string,
+    cell: { col: number; row: number },
+    token: { width: number; height: number; shape?: number },
+  ): Promise<{ x: number; y: number }> {
+    const scene = this.requireScene(sceneId);
+    const grid = geo.gridOf(scene);
+    if (grid.type === geo.GRID_TYPES.GRIDLESS) {
+      throw new Error(`${scene.name} is gridless: give x and y in pixels`);
+    }
+    const local = geo.tokenPositionForCell(grid, cell, token.width, token.height);
+    if (local) {
+      return { x: Math.round(local.x), y: Math.round(local.y) };
+    }
+    const remote = this.tokenCellPositioner
+      ? await this.tokenCellPositioner(sceneId, cell, token)
+      : null;
+    if (!remote) {
+      throw new Error(
+        `Placing a ${token.width}x${token.height} token on a hex cell needs companion module 0.12.0 or later, connected; or give x and y in pixels`,
+      );
+    }
+    return { x: Math.round(remote.x), y: Math.round(remote.y) };
   }
 
   /** How the most recent actor or token create went, for tool replies. */
@@ -5153,7 +5353,13 @@ export class FoundryClient {
     actorId: string,
     x: number,
     y: number,
-    options: { name?: string; hidden?: boolean; level?: string } & TokenAppearanceInput = {},
+    options: {
+      name?: string;
+      hidden?: boolean;
+      level?: string;
+      /** Put the token on this grid cell instead of at x/y. */
+      cell?: { col: number; row: number };
+    } & TokenAppearanceInput = {},
   ): Promise<unknown> {
     this.assertWriteable();
     if (!FOUNDRY_ID_PATTERN.test(sceneId)) {
@@ -5162,7 +5368,7 @@ export class FoundryClient {
     if (!FOUNDRY_ID_PATTERN.test(actorId)) {
       throw new Error(`Invalid actorId format: ${actorId}`);
     }
-    if (!Number.isFinite(x) || !Number.isFinite(y)) {
+    if (!options.cell && (!Number.isFinite(x) || !Number.isFinite(y))) {
       throw new Error(`Invalid coordinates: (${x}, ${y}) — x and y must be finite numbers`);
     }
     const actor = this.worldData?.actors.find((a) => a._id === actorId);
@@ -5177,7 +5383,7 @@ export class FoundryClient {
       : {};
     delete proto._id;
     const { name: _name, ...appearance } = pickTokenAppearance(options as Record<string, unknown>);
-    const tokenData: Record<string, unknown> = withDotPaths(
+    let tokenData: Record<string, unknown> = withDotPaths(
       {
         ...proto,
         actorId,
@@ -5192,6 +5398,17 @@ export class FoundryClient {
     }
     if (options.level !== undefined) {
       Object.assign(tokenData, this.tokenLevelData(sceneId, options.level));
+    }
+    if (options.cell) {
+      const width = Number(tokenData.width ?? 1) || 1;
+      const height = Number(tokenData.height ?? 1) || 1;
+      const shape = typeof tokenData.shape === 'number' ? tokenData.shape : undefined;
+      const at = await this.tokenPositionForNewCell(sceneId, options.cell, {
+        width,
+        height,
+        ...(shape !== undefined ? { shape } : {}),
+      });
+      tokenData = { ...tokenData, x: at.x, y: at.y };
     }
     const result = await this.createInClient('Token', [tokenData], `Scene.${sceneId}`);
     return result[0];
@@ -6115,8 +6332,35 @@ export class FoundryClient {
     if (changes.folder !== undefined) {
       update.folder = this.resolveSceneFolder(changes.folder);
     }
+    const grid: Record<string, unknown> = {};
+    if (changes.gridType !== undefined) {
+      grid.type = parseGridType(changes.gridType);
+    }
+    if (changes.gridSize !== undefined) {
+      if (!Number.isFinite(changes.gridSize) || changes.gridSize < 8) {
+        throw new Error("gridSize must be a number of pixels, at least 8 (FoundryVTT's minimum)");
+      }
+      grid.size = changes.gridSize;
+    }
+    if (changes.gridDistance !== undefined) {
+      if (!Number.isFinite(changes.gridDistance) || changes.gridDistance <= 0) {
+        throw new Error('gridDistance must be a positive number');
+      }
+      grid.distance = changes.gridDistance;
+    }
+    if (changes.gridUnits !== undefined) {
+      if (typeof changes.gridUnits !== 'string') {
+        throw new Error('gridUnits must be a string (e.g. "m", "ft")');
+      }
+      grid.units = changes.gridUnits.trim();
+    }
+    if (Object.keys(grid).length > 0) {
+      update.grid = grid;
+    }
     if (Object.keys(update).length === 0) {
-      throw new Error('At least one of name, navName, navigation, folder is required');
+      throw new Error(
+        'At least one of name, navName, navigation, folder, gridType, gridSize, gridDistance, gridUnits is required',
+      );
     }
     await this.modifyDocument('Scene', 'update', {
       updates: [{ _id: sceneId, ...update }],
@@ -6465,19 +6709,49 @@ export class FoundryClient {
       return true;
     });
 
-    const directBlocked = isDirectPathBlocked(
-      startX,
-      startY,
-      x,
-      y,
-      tokenW,
-      tokenH,
-      gridSize,
-      impassableWalls,
-    );
+    const grid = geo.gridOf(scene);
+    const hex = geo.isHex(grid);
+    // The token's centre, relative to its top-left corner
+    const footprint = geo.tokenPixelSize(grid, tokenW, tokenH);
+    const half = hex ? { x: footprint.width / 2, y: footprint.height / 2 } : undefined;
+
+    const directBlocked = hex
+      ? impassableWalls.some((w) => {
+          const [p3, p4] = pathWallSegment(w);
+          return pathSegmentsIntersect(
+            { x: startX + footprint.width / 2, y: startY + footprint.height / 2 },
+            { x: x + footprint.width / 2, y: y + footprint.height / 2 },
+            p3,
+            p4,
+          );
+        })
+      : isDirectPathBlocked(startX, startY, x, y, tokenW, tokenH, gridSize, impassableWalls);
 
     let waypoints: Array<{ x: number; y: number }>;
-    if (!directBlocked) {
+    if (hex && directBlocked) {
+      // Step hex to hex between cell centres. Moving the token by the
+      // distance between two cell centres keeps it on the grid at any size.
+      const size = { x: startX, y: startY, width: tokenW, height: tokenH };
+      const startCell = geo.tokenCell(grid, size);
+      const endCell = geo.tokenCell(grid, { ...size, x, y });
+      const cells = findCellPath(grid, startCell, endCell, impassableWalls);
+      if (!cells || cells.length === 0) {
+        return { path: [], doorsOpened: [], blocked: true, final: null };
+      }
+      const origin = geo.cellCenter(grid, startCell);
+      const steps = cells.map((c) => {
+        const exact = geo.tokenPositionForCell(grid, c, tokenW, tokenH);
+        if (exact) {
+          return { x: Math.round(exact.x), y: Math.round(exact.y) };
+        }
+        const p = geo.cellCenter(grid, c);
+        return {
+          x: Math.round(startX + p.x - origin.x),
+          y: Math.round(startY + p.y - origin.y),
+        };
+      });
+      waypoints = [...steps.slice(0, -1), { x, y }];
+    } else if (!directBlocked) {
       waypoints = [{ x, y }];
     } else {
       const pathResult = findGridTokenPath(
@@ -6502,7 +6776,7 @@ export class FoundryClient {
     }
 
     const doorsOnPath = openDoors
-      ? findDoorsOnPath(startX, startY, gridSize, waypoints, openableDoors)
+      ? findDoorsOnPath(startX, startY, gridSize, waypoints, openableDoors, half)
       : [];
 
     const doorsOpened: string[] = [];
@@ -6612,7 +6886,7 @@ export class FoundryClient {
       width?: number;
       height?: number;
       gridSize?: number;
-      gridType?: number;
+      gridType?: number | string;
       gridDistance?: number;
       gridUnits?: string;
       padding?: number;
@@ -6679,7 +6953,7 @@ export class FoundryClient {
       height,
       padding: options.padding ?? 0.25,
       grid: {
-        type: options.gridType ?? 1,
+        type: options.gridType === undefined ? 1 : parseGridType(options.gridType),
         size: options.gridSize ?? 100,
         distance: options.gridDistance ?? 1,
         units: options.gridUnits ?? 'ft',
@@ -7106,9 +7380,12 @@ export class FoundryClient {
       x = options.x;
       y = options.y;
     } else if (options.gridCol !== undefined && options.gridRow !== undefined) {
-      const gridSize = extractGridSize(scene);
-      x = options.gridCol * gridSize + gridSize / 2 - width / 2;
-      y = options.gridRow * gridSize + gridSize / 2 - height / 2;
+      const center = geo.cellCenter(geo.gridOf(scene), {
+        col: options.gridCol,
+        row: options.gridRow,
+      });
+      x = Math.round(center.x - width / 2);
+      y = Math.round(center.y - height / 2);
     } else {
       throw new Error('Either x/y or gridCol/gridRow is required to position the tile');
     }
@@ -7231,51 +7508,60 @@ export class FoundryClient {
     if (!scene) {
       throw new Error(`Scene not found: ${sceneId}`);
     }
-    const gridSize = extractGridSize(scene);
-    const cols = Math.ceil(scene.width / gridSize);
-    const rows = Math.ceil(scene.height / gridSize);
+    const grid = geo.gridOf(scene);
+    const gridSize = grid.size;
+    const rec = scene as unknown as Record<string, unknown>;
+    const padding = typeof rec.padding === 'number' ? rec.padding : 0.25;
+    const area = geo.sceneRect(grid, scene.width, scene.height, padding);
     const impassableWalls = extractWallInfos(scene).filter(
       (w) => w.move !== 0 && !(w.door === 1 && w.ds === 1),
     );
 
-    const occupiedCenters: Array<{ x: number; y: number }> = [
-      ...(Array.isArray(scene.tiles) ? scene.tiles : []),
-      ...(Array.isArray(scene.tokens) ? scene.tokens : []),
-    ].map((d) => {
-      const rec = d as Record<string, unknown>;
-      const w = typeof rec.width === 'number' ? rec.width : gridSize;
-      const h = typeof rec.height === 'number' ? rec.height : gridSize;
-      const px = typeof rec.x === 'number' ? rec.x : 0;
-      const py = typeof rec.y === 'number' ? rec.y : 0;
-      return { x: px + w / 2, y: py + h / 2 };
-    });
+    const occupiedCells = new Set(
+      [
+        ...(Array.isArray(scene.tiles) ? scene.tiles : []),
+        ...(Array.isArray(scene.tokens) ? scene.tokens : []),
+      ].map((d) => {
+        const rec = d as Record<string, unknown>;
+        const isToken = 'actorId' in rec;
+        const px = typeof rec.x === 'number' ? rec.x : 0;
+        const py = typeof rec.y === 'number' ? rec.y : 0;
+        let w = typeof rec.width === 'number' ? rec.width : gridSize;
+        let h = typeof rec.height === 'number' ? rec.height : gridSize;
+        if (isToken) {
+          // Token sizes are in grid units
+          const size = geo.tokenPixelSize(
+            grid,
+            typeof rec.width === 'number' ? rec.width : 1,
+            typeof rec.height === 'number' ? rec.height : 1,
+          );
+          w = size.width;
+          h = size.height;
+        }
+        const c = geo.cellAt(grid, { x: px + w / 2, y: py + h / 2 });
+        return `${c.col},${c.row}`;
+      }),
+    );
 
     const limit = options.limit ?? 50;
     const open: Array<{ col: number; row: number; x: number; y: number }> = [];
-    for (let row = 0; row < rows && open.length < limit; row++) {
-      for (let col = 0; col < cols && open.length < limit; col++) {
-        const rect: PathRect = {
-          x: col * gridSize,
-          y: row * gridSize,
-          width: gridSize,
-          height: gridSize,
-        };
-        const blockedByWall = impassableWalls.some((w) => {
-          const [p1, p2] = pathWallSegment(w);
-          return rectIntersectsSegment(rect, p1, p2);
-        });
-        if (blockedByWall) {
-          continue;
-        }
-        const occupied = occupiedCenters.some(
-          (o) =>
-            o.x >= rect.x && o.x < rect.x + gridSize && o.y >= rect.y && o.y < rect.y + gridSize,
-        );
-        if (occupied) {
-          continue;
-        }
-        open.push({ col, row, x: rect.x + gridSize / 2, y: rect.y + gridSize / 2 });
+    for (const cell of geo.cellsInRect(grid, area)) {
+      if (open.length >= limit) {
+        break;
       }
+      if (occupiedCells.has(`${cell.col},${cell.row}`)) {
+        continue;
+      }
+      const corners = geo.cellVertices(grid, cell);
+      const blockedByWall = impassableWalls.some((w) => {
+        const [p1, p2] = pathWallSegment(w);
+        return polygonIntersectsSegment(corners, p1, p2);
+      });
+      if (blockedByWall) {
+        continue;
+      }
+      const center = geo.cellCenter(grid, cell);
+      open.push({ ...cell, x: Math.round(center.x), y: Math.round(center.y) });
     }
     return open;
   }
@@ -7443,6 +7729,11 @@ export class FoundryClient {
       options.toCol !== undefined &&
       options.toRow !== undefined
     ) {
+      if (geo.isHex(geo.gridOf(scene))) {
+        throw new Error(
+          'fromCol/fromRow/toCol/toRow are square-grid vertices; on a hex grid use create_walls with cells, or pixel x1/y1/x2/y2',
+        );
+      }
       const gridSize = extractGridSize(scene);
       x1 = options.fromCol * gridSize;
       y1 = options.fromRow * gridSize;
@@ -7497,7 +7788,7 @@ export class FoundryClient {
     const data: Record<string, unknown>[] = [];
     entries.forEach((entry, i) => {
       try {
-        for (const segment of expandWallEntry(entry)) {
+        for (const segment of expandWallEntry(entry, geo.gridOf(scene))) {
           data.push(this.buildWallData(sceneId, scene, segment));
         }
       } catch (error) {
@@ -7732,9 +8023,7 @@ export class FoundryClient {
     let x: number;
     let y: number;
     if (options.gridCol !== undefined && options.gridRow !== undefined) {
-      const gridSize = extractGridSize(scene);
-      x = options.gridCol * gridSize + gridSize / 2;
-      y = options.gridRow * gridSize + gridSize / 2;
+      ({ x, y } = cellPoint(scene, options.gridCol, options.gridRow));
     } else if (options.x !== undefined && options.y !== undefined) {
       x = options.x;
       y = options.y;
@@ -7932,9 +8221,7 @@ export class FoundryClient {
     let x: number;
     let y: number;
     if (options.gridCol !== undefined && options.gridRow !== undefined) {
-      const gridSize = extractGridSize(scene);
-      x = options.gridCol * gridSize + gridSize / 2;
-      y = options.gridRow * gridSize + gridSize / 2;
+      ({ x, y } = cellPoint(scene, options.gridCol, options.gridRow));
     } else if (options.x !== undefined && options.y !== undefined) {
       x = options.x;
       y = options.y;
@@ -8057,9 +8344,7 @@ export class FoundryClient {
     let x: number;
     let y: number;
     if (options.gridCol !== undefined && options.gridRow !== undefined) {
-      const gridSize = extractGridSize(scene);
-      x = options.gridCol * gridSize + gridSize / 2;
-      y = options.gridRow * gridSize + gridSize / 2;
+      ({ x, y } = cellPoint(scene, options.gridCol, options.gridRow));
     } else if (options.x !== undefined && options.y !== undefined) {
       x = options.x;
       y = options.y;
@@ -8345,9 +8630,7 @@ export class FoundryClient {
     let x: number;
     let y: number;
     if (options.gridCol !== undefined && options.gridRow !== undefined) {
-      const gridSize = extractGridSize(scene);
-      x = options.gridCol * gridSize + gridSize / 2;
-      y = options.gridRow * gridSize + gridSize / 2;
+      ({ x, y } = cellPoint(scene, options.gridCol, options.gridRow));
     } else if (options.x !== undefined && options.y !== undefined) {
       x = options.x;
       y = options.y;
@@ -8457,6 +8740,62 @@ export class FoundryClient {
     });
   }
 
+  /**
+   * Region shapes covering whole grid cells: a list of cells, or a ring of
+   * cells `innerRadius`..`radius` steps from a centre cell (a filled area
+   * when innerRadius is 0). On FoundryVTT v14 this is one native grid shape,
+   * which follows the scene's grid exactly; earlier versions get one polygon
+   * per cell.
+   */
+  private cellShapes(
+    sceneId: string,
+    shape:
+      | { type: 'cells'; cells: Array<{ col: number; row: number }> }
+      | { type: 'ring'; col: number; row: number; radius: number; innerRadius?: number },
+  ): Array<Record<string, unknown>> {
+    const scene = this.requireScene(sceneId);
+    const grid = geo.gridOf(scene);
+    if (grid.type === geo.GRID_TYPES.GRIDLESS) {
+      throw new Error(`${shape.type} shapes need a gridded scene; ${scene.name} is gridless`);
+    }
+    let cells: geo.Cell[];
+    if (shape.type === 'cells') {
+      if (!Array.isArray(shape.cells) || shape.cells.length === 0) {
+        throw new Error('cells shape needs a non-empty cells array of {col, row}');
+      }
+      cells = shape.cells.map((c, i) => {
+        if (!c || !Number.isInteger(c.col) || !Number.isInteger(c.row)) {
+          throw new Error(`cells[${i}] needs whole-number col and row`);
+        }
+        return { col: c.col, row: c.row };
+      });
+    } else {
+      const inner = shape.innerRadius ?? 0;
+      if (!Number.isInteger(shape.col) || !Number.isInteger(shape.row)) {
+        throw new Error('ring shape needs whole-number col and row for its centre cell');
+      }
+      if (!Number.isInteger(shape.radius) || shape.radius < 0 || shape.radius > 50) {
+        throw new Error('ring radius must be a whole number of cells, 0 to 50');
+      }
+      if (!Number.isInteger(inner) || inner < 0 || inner > shape.radius) {
+        throw new Error('ring innerRadius must be a whole number from 0 to radius');
+      }
+      cells = geo.cellsWithin(grid, { col: shape.col, row: shape.row }, shape.radius, inner);
+    }
+    const unique = [...new Map(cells.map((c) => [`${c.col},${c.row}`, c])).values()];
+    if (unique.length > 2000) {
+      throw new Error(`${unique.length} cells in one shape; the limit is 2000`);
+    }
+    const generation = this.getCoreGeneration();
+    if (generation === 0 || generation >= 14) {
+      return [{ type: 'grid', offsets: unique.map((c) => ({ i: c.row, j: c.col })) }];
+    }
+    return unique.map((c) => ({
+      type: 'polygon',
+      points: geo.cellVertices(grid, c).flatMap((p) => [p.x, p.y]),
+    }));
+  }
+
   async createRegion(
     sceneId: string,
     options: {
@@ -8470,6 +8809,8 @@ export class FoundryClient {
         | { type: 'rectangle'; x: number; y: number; width: number; height: number }
         | { type: 'circle'; x: number; y: number; radius: number }
         | { type: 'polygon'; points: number[] }
+        | { type: 'cells'; cells: Array<{ col: number; row: number }> }
+        | { type: 'ring'; col: number; row: number; radius: number; innerRadius?: number }
       >;
       behaviors?: Array<{ type: string; system?: Record<string, unknown>; disabled?: boolean }>;
     },
@@ -8530,6 +8871,12 @@ export class FoundryClient {
             throw new Error('polygon shape requires points array with at least 3 (x, y) pairs');
           }
           mappedShapes.push({ type: 'polygon', points: shape.points });
+        } else if (shape.type === 'cells' || shape.type === 'ring') {
+          mappedShapes.push(...this.cellShapes(sceneId, shape));
+        } else {
+          throw new Error(
+            `Unknown shape type ${JSON.stringify((shape as { type?: unknown }).type)}: use rectangle, circle, polygon, cells or ring`,
+          );
         }
       }
     }
@@ -8957,6 +9304,42 @@ function rectIntersectsSegment(rect: PathRect, p1: PathPoint, p2: PathPoint): bo
   return false;
 }
 
+/** True if the segment crosses, touches or lies inside a convex polygon (a grid cell). */
+function polygonIntersectsSegment(poly: PathPoint[], p1: PathPoint, p2: PathPoint): boolean {
+  const inside = (p: PathPoint) => {
+    let sign = 0;
+    for (let i = 0; i < poly.length; i++) {
+      const a = poly[i] as PathPoint;
+      const b = poly[(i + 1) % poly.length] as PathPoint;
+      const cross = (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
+      if (cross !== 0) {
+        if (sign === 0) {
+          sign = Math.sign(cross);
+        } else if (Math.sign(cross) !== sign) {
+          return false;
+        }
+      }
+    }
+    return true;
+  };
+  if (inside(p1) || inside(p2)) {
+    return true;
+  }
+  for (let i = 0; i < poly.length; i++) {
+    if (
+      pathSegmentsIntersectRelaxed(
+        p1,
+        p2,
+        poly[i] as PathPoint,
+        poly[(i + 1) % poly.length] as PathPoint,
+      )
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /** True if the straight pixel-space line from `from` to `to` crosses any impassable wall. */
 function isDirectPathBlocked(
   fromX: number,
@@ -9138,6 +9521,80 @@ function findGridTokenPath(
   return null;
 }
 
+/**
+ * A* over the cells of any grid (used for hex grids), stepping between
+ * neighbouring cells whose centres aren't separated by an impassable wall.
+ * Returns the cells after `start`, ending with `end`, or null if no route
+ * exists within the node budget.
+ */
+function findCellPath(
+  grid: geo.GridSpec,
+  start: geo.Cell,
+  end: geo.Cell,
+  impassableWalls: PathWallInfo[],
+): geo.Cell[] | null {
+  const key = (c: geo.Cell) => `${c.col},${c.row}`;
+  if (start.col === end.col && start.row === end.row) {
+    return [];
+  }
+  const segments = impassableWalls.map(pathWallSegment);
+  const blocked = (a: geo.Cell, b: geo.Cell) => {
+    const pa = geo.cellCenter(grid, a);
+    const pb = geo.cellCenter(grid, b);
+    return segments.some(([p3, p4]) => pathSegmentsIntersect(pa, pb, p3, p4));
+  };
+  const open = new Map<string, { cell: geo.Cell; g: number; f: number }>([
+    [key(start), { cell: start, g: 0, f: geo.cellDistance(grid, start, end) }],
+  ]);
+  const gScore = new Map<string, number>([[key(start), 0]]);
+  const cameFrom = new Map<string, geo.Cell>();
+  const closed = new Set<string>();
+  let explored = 0;
+  while (open.size > 0) {
+    if (explored >= PATH_MAX_NODES) {
+      return null;
+    }
+    let best: { cell: geo.Cell; g: number; f: number } | undefined;
+    for (const node of open.values()) {
+      if (!best || node.f < best.f) {
+        best = node;
+      }
+    }
+    if (!best) {
+      break;
+    }
+    const currentKey = key(best.cell);
+    if (best.cell.col === end.col && best.cell.row === end.row) {
+      const path: geo.Cell[] = [];
+      let k = currentKey;
+      let cell: geo.Cell | undefined = best.cell;
+      while (cell && k !== key(start)) {
+        path.push(cell);
+        cell = cameFrom.get(k);
+        k = cell ? key(cell) : key(start);
+      }
+      return path.reverse();
+    }
+    open.delete(currentKey);
+    closed.add(currentKey);
+    explored++;
+    for (const next of geo.neighbors(grid, best.cell)) {
+      const nextKey = key(next);
+      if (closed.has(nextKey) || blocked(best.cell, next)) {
+        continue;
+      }
+      const g = best.g + 1;
+      if (g >= (gScore.get(nextKey) ?? Number.POSITIVE_INFINITY)) {
+        continue;
+      }
+      gScore.set(nextKey, g);
+      cameFrom.set(nextKey, best.cell);
+      open.set(nextKey, { cell: next, g, f: g + geo.cellDistance(grid, next, end) });
+    }
+  }
+  return null;
+}
+
 /** Which openable doors the given waypoint path crosses, and at which waypoint index. */
 function findDoorsOnPath(
   startX: number,
@@ -9145,10 +9602,11 @@ function findDoorsOnPath(
   gridSize: number,
   path: PathPoint[],
   openableDoors: PathWallInfo[],
+  half: PathPoint = { x: gridSize / 2, y: gridSize / 2 },
 ): PathDoorCrossing[] {
   const centers: PathPoint[] = [
-    { x: startX + gridSize / 2, y: startY + gridSize / 2 },
-    ...path.map((p) => ({ x: p.x + gridSize / 2, y: p.y + gridSize / 2 })),
+    { x: startX + half.x, y: startY + half.y },
+    ...path.map((p) => ({ x: p.x + half.x, y: p.y + half.y })),
   ];
   const result: PathDoorCrossing[] = [];
   const seen = new Set<string>();

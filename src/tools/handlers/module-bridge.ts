@@ -381,6 +381,142 @@ export async function handleSearchCompendiumContent(
   });
 }
 
+/** Most characters of document text one reply carries. */
+const COMPENDIUM_TEXT_LIMIT = 20_000;
+
+/** Text without HTML tags, entities decoded for the common few, whitespace collapsed. */
+export function plainText(html: string): string {
+  return html
+    .replace(/<\s*(br|\/p|\/li|\/h\d|\/div)\s*\/?>/gi, ' ')
+    .replace(/<[^>]*>/g, '')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * A document's data as `path: value` lines, for any game system: HTML
+ * stripped, empty values (null, "", [], {}) left out.
+ */
+export function dataLines(value: unknown, path = ''): string[] {
+  if (value === null || value === undefined) {
+    return [];
+  }
+  if (typeof value === 'string') {
+    const text = plainText(value);
+    return text ? [`${path}: ${text}`] : [];
+  }
+  if (typeof value !== 'object') {
+    return [`${path}: ${String(value)}`];
+  }
+  const entries: Array<[string, unknown]> = Array.isArray(value)
+    ? value.map((v, i) => [`${path}[${i}]`, v])
+    : Object.entries(value).map(([k, v]) => [path ? `${path}.${k}` : k, v]);
+  return entries.flatMap(([p, v]) => dataLines(v, p));
+}
+
+/**
+ * Reads one compendium document (an item's rules text, an actor's stats, a
+ * journal's pages) through the companion module, by id or by name.
+ */
+export async function handleGetCompendiumDocument(
+  args: { packId: string; documentId?: string; name?: string; raw?: boolean },
+  moduleBridge: ModuleBridge | null,
+) {
+  const { packId, documentId, name, raw } = args;
+  if (!packId || typeof packId !== 'string') {
+    throw new McpError(ErrorCode.InvalidParams, 'packId is required (e.g. "world.mech-items")');
+  }
+  if (!documentId && !name) {
+    throw new McpError(ErrorCode.InvalidParams, 'Give documentId or name');
+  }
+  if (!moduleBridge) {
+    throw new McpError(
+      ErrorCode.InvalidRequest,
+      'The module bridge is disabled. Set FOUNDRY_MODULE_BRIDGE_ENABLED=true and install the companion Foundry module.',
+    );
+  }
+  return withToolError('get compendium document', async () => {
+    let doc: Record<string, unknown>;
+    let packLabel = packId;
+    let documentName = '';
+    if (moduleBridge.supports('get_compendium_entry')) {
+      const result = await moduleBridge.send('get_compendium_entry', {
+        packId,
+        ...(documentId ? { documentId } : { name }),
+      });
+      if (!isRecord(result) || !isRecord(result.document)) {
+        throw new Error('The companion module returned an unexpected get_compendium_entry shape');
+      }
+      doc = result.document;
+      packLabel = typeof result.packLabel === 'string' ? result.packLabel : packId;
+      documentName = typeof result.documentName === 'string' ? result.documentName : '';
+    } else {
+      if (!documentId) {
+        throw new Error(
+          'Finding a compendium entry by name needs companion module 0.12.0; with this one, find its id with search_compendium_content (packType "Item", "Actor", ...) and pass documentId',
+        );
+      }
+      const result = await moduleBridge.send('get_compendium_document', { packId, documentId });
+      if (!isRecord(result)) {
+        throw new Error(
+          'The companion module returned an unexpected get_compendium_document shape',
+        );
+      }
+      doc = result;
+    }
+
+    const head = [
+      `📖 **${String(doc.name ?? '(unnamed)')}**${typeof doc.type === 'string' ? ` (${doc.type})` : ''}`,
+      `**Pack:** ${packLabel} (${packId})${documentName ? `, ${documentName}` : ''}`,
+      `**ID:** ${String(doc._id ?? documentId ?? '?')}`,
+    ];
+    if (typeof doc.img === 'string' && doc.img) {
+      head.push(`**Image:** ${doc.img}`);
+    }
+
+    let body: string[];
+    if (raw) {
+      body = ['```json', JSON.stringify(doc, null, 1), '```'];
+    } else {
+      body = [];
+      const pages = Array.isArray(doc.pages) ? doc.pages.filter(isRecord) : [];
+      for (const page of pages) {
+        const text =
+          isRecord(page.text) && typeof page.text.content === 'string'
+            ? plainText(page.text.content)
+            : '';
+        body.push(`### ${String(page.name ?? 'Page')}`, text || '(no text)', '');
+      }
+      if (isRecord(doc.system)) {
+        body.push('**Data:**', ...dataLines(doc.system, 'system'));
+      }
+      const items = Array.isArray(doc.items) ? doc.items.filter(isRecord) : [];
+      if (items.length > 0) {
+        body.push(
+          '',
+          `**Items (${items.length}):** ${items.map((i) => `${String(i.name)} (${String(i.type)})`).join(', ')}`,
+        );
+      }
+      const effects = Array.isArray(doc.effects) ? doc.effects.filter(isRecord) : [];
+      if (effects.length > 0) {
+        body.push(`**Effects:** ${effects.map((e) => String(e.name)).join(', ')}`);
+      }
+    }
+
+    let text = [...head, '', ...body].join('\n');
+    if (text.length > COMPENDIUM_TEXT_LIMIT) {
+      text = `${text.slice(0, COMPENDIUM_TEXT_LIMIT)}\n… (cut at ${COMPENDIUM_TEXT_LIMIT} characters)`;
+    }
+    return { content: [{ type: 'text', text }] };
+  });
+}
+
 interface RollAndPostResult {
   formula: string;
   total: number;

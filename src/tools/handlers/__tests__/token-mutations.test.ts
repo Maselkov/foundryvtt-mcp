@@ -91,6 +91,38 @@ describe('Token mutation handlers', () => {
       const client = createMockClient({});
       await expect(handleMoveToken({ tokenId: '', x: 1, y: 2 }, client)).rejects.toThrow(McpError);
     });
+
+    it('moves a token onto a grid cell given as col/row', async () => {
+      const token = { _id: TOKEN_ID, name: 'Goblin', x: 0, y: 0 };
+      const client = createMockClient({ located: { scene: makeScene(token), token } });
+      (client as unknown as { tokenPositionOnCell: unknown }).tokenPositionOnCell = vi.fn(() => ({
+        x: 400,
+        y: 260,
+      }));
+
+      const result = await handleMoveToken({ tokenId: TOKEN_ID, col: 4, row: 3 }, client);
+
+      expect(client.tokenPositionOnCell).toHaveBeenCalledWith(SCENE_ID, TOKEN_ID, {
+        col: 4,
+        row: 3,
+      });
+      expect(client.moveToken).toHaveBeenCalledWith(SCENE_ID, TOKEN_ID, 400, 260, {});
+      expect(result.content[0].text).toContain('cell (4, 3) at (400, 260)');
+    });
+
+    it('asks for x/y or col/row, and refuses both or a half cell', async () => {
+      const client = createMockClient({});
+      await expect(handleMoveToken({ tokenId: TOKEN_ID }, client)).rejects.toThrow(
+        /x and y \(pixels, the top-left corner\) or col and row/,
+      );
+      await expect(handleMoveToken({ tokenId: TOKEN_ID, col: 1 }, client)).rejects.toThrow(
+        /col and row must both be whole numbers/,
+      );
+      await expect(
+        handleMoveToken({ tokenId: TOKEN_ID, col: 1, row: 2, x: 0, y: 0 }, client),
+      ).rejects.toThrow(/not both/);
+      expect(client.moveToken).not.toHaveBeenCalled();
+    });
   });
 
   describe('handleApplyStatusEffect', () => {

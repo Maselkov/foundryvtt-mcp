@@ -103,6 +103,7 @@ function seededClient() {
 const ARGS: Record<string, Record<string, unknown>> = {
   update_actor_attributes: { actorId: ACTOR, patch: { 'details.notes': 'x' } },
   create_world_actor: { name: 'New', type: 'character' },
+  update_actor: { actorId: 'actorActorActor1', img: 'a.webp' },
   create_full_actor: { name: 'New', type: 'character' },
   delete_world_actor: { actorId: ACTOR },
   create_actor_item: {

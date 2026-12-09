@@ -14,6 +14,7 @@ export const WRITE_TOOLS: ReadonlySet<string> = new Set([
   // actorMutationTools
   'update_actor_attributes',
   'create_world_actor',
+  'update_actor',
   'create_full_actor',
   'delete_world_actor',
   // itemMutationTools
