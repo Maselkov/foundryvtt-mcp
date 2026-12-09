@@ -22,6 +22,13 @@ const WRITE_GATE =
  * runs in a GM client. Enforced by `assertWritesEnabled()`
  * (`src/tools/handlers/module-bridge.ts`).
  */
+/**
+ * Note on the tools that create actors or tokens: with the companion module
+ * 0.11.0+, they are created in its GM page, where the game system's hooks run.
+ */
+const CLIENT_CREATE_NOTE =
+  "With companion module 0.11.0 or later connected, it is created in the module's GM page, so the game system's own setup for new documents runs (for example default prototype-token settings, or token size from the actor); otherwise over the socket, without it. The reply says which. ";
+
 const MODULE_WRITE_GATE =
   'WRITE: changes the live world. Requires FOUNDRY_WRITE_ENABLED=true (default false) and the companion module, and is refused otherwise; FoundryVTT additionally enforces the GM permission.';
 
@@ -193,6 +200,7 @@ export const actorMutationTools = [
     name: 'create_world_actor',
     description:
       'Create a new top-level Actor document (a permanent NPC or character sheet in the sidebar), optionally seeded with system data and filed under a folder. Use when: a new NPC or creature needs to exist as a persistent document, not just described in text. Do not use when: a quick throwaway description is enough - use generate_npc; or when adding an item to an actor that already exists - use create_actor_item. ' +
+      CLIENT_CREATE_NOTE +
       WRITE_GATE,
     inputSchema: {
       type: 'object',
@@ -226,6 +234,7 @@ export const actorMutationTools = [
     name: 'create_full_actor',
     description:
       "Create a new top-level Actor document AND seed it with starting items (gear, weapons, features, …) in one call, instead of create_world_actor followed by one create_actor_item per item. Pairs with get_document_schema: call that once per Actor/Item type to learn the real field names for `system`, then build the whole character here in a single call. The actor is always created first - a failure there aborts the whole call. Item creation is best-effort per item, not atomic: a bad item (e.g. a typo'd type) is reported in the response's item-failures list rather than losing the actor or the items that did succeed. Use when: standing up a fully-statted PC or NPC (correct attributes plus starting equipment and features) in one round trip. Do not use when: the actor already exists - use create_actor_item to add items to it; or a bare/generic actor is enough - use create_world_actor. " +
+      CLIENT_CREATE_NOTE +
       WRITE_GATE,
     inputSchema: {
       type: 'object',
@@ -1031,6 +1040,15 @@ const TOKEN_APPEARANCE_PROPERTIES = {
   sightRange: {
     type: 'number',
     description: "Vision range in the scene's distance units (a range above 0 turns vision on)",
+  },
+  lockRotation: {
+    type: 'boolean',
+    description:
+      "Keep the image upright whatever the token's facing (true for top-down art drawn facing the viewer)",
+  },
+  rotation: {
+    type: 'number',
+    description: 'Facing in degrees, clockwise (0 = as drawn); any value, stored in [0, 360)',
   },
 } as const;
 
@@ -2270,6 +2288,7 @@ export const tokenMutationTools = [
     name: 'spawn_token',
     description:
       "Place a new token for an existing actor onto a scene at given x/y pixel coordinates, defaulting to the active scene when sceneId is omitted. Base display fields (texture, size, vision) are seeded from the actor's prototypeToken. Use when: a creature, NPC, or reinforcement needs to appear on the map. Do not use when: repositioning a token that is already on the scene - use move_token. " +
+      CLIENT_CREATE_NOTE +
       WRITE_GATE,
     inputSchema: {
       type: 'object',
@@ -3385,6 +3404,7 @@ export const moduleBridgeTools = [
     name: 'import_compendium_actor',
     description:
       'Import a compendium Actor (with its embedded items and effects) as a new top-level world Actor - the gap spawn_token cannot close alone, since it requires an actor that already exists in the world. Best-effort on embedded items: if the game system rejects embedded documents on create, the actor is recreated without them and each item is seeded individually, reporting per-item failures rather than losing the whole import. Requires the companion Foundry module. Use when: adding a creature or NPC from a compendium to the world before spawning its token. Do not use when: the actor already exists in the world - use spawn_token directly.' +
+      CLIENT_CREATE_NOTE +
       WRITE_GATE,
     inputSchema: {
       type: 'object',

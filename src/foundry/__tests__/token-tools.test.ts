@@ -340,3 +340,89 @@ describe('updateTokenVision', () => {
     ).rejects.toThrow(/Invalid lightColor format/);
   });
 });
+
+describe('actor and token creation through a document creator', () => {
+  it('creates a token in the client, puts the created data in the cache, and sends nothing over the socket', async () => {
+    const { client, socket } = await connectClient();
+    const creator = vi.fn(async (_name: string, data: Array<Record<string, unknown>>) =>
+      // The game system resized it and locked its rotation
+      data.map((d) => ({ ...d, _id: 'clientTokenAAAAA', width: 3, height: 3, lockRotation: true })),
+    );
+    client.setDocumentCreator(creator);
+    socket.emit.mockClear();
+
+    const created = (await client.spawnToken(SCENE_ID, ACTOR_ID, 50, 60)) as Record<
+      string,
+      unknown
+    >;
+
+    expect(creator).toHaveBeenCalledWith(
+      'Token',
+      [expect.objectContaining({ actorId: ACTOR_ID, x: 50, y: 60 })],
+      `Scene.${SCENE_ID}`,
+    );
+    expect(created).toMatchObject({ _id: 'clientTokenAAAAA', width: 3, lockRotation: true });
+    expect(socket.emit).not.toHaveBeenCalledWith(
+      'modifyDocument',
+      expect.anything(),
+      expect.anything(),
+    );
+    expect(client.listTokens(SCENE_ID)).toEqual([
+      expect.objectContaining({ id: 'clientTokenAAAAA', width: 3, height: 3 }),
+    ]);
+    expect(client.lastCreateVia()).toBe('client');
+  });
+
+  it('creates an actor in the client and caches it', async () => {
+    const { client } = await connectClient();
+    client.setDocumentCreator(async (name, data) => {
+      expect(name).toBe('Actor');
+      return data.map((d) => ({
+        ...d,
+        _id: 'clientActorAAAAA',
+        prototypeToken: { lockRotation: true },
+      }));
+    });
+    const actor = await client.createWorldActor('Sentinel', 'npc');
+    expect(actor).toMatchObject({ _id: 'clientActorAAAAA', name: 'Sentinel' });
+    expect(client.getWorldData()?.actors.find((a) => a._id === 'clientActorAAAAA')).toMatchObject({
+      prototypeToken: { lockRotation: true },
+    });
+  });
+
+  it('falls back to the socket when the creator cannot take it', async () => {
+    const { client, socket } = await connectClient();
+    client.setDocumentCreator(async () => null);
+    socket.emit.mockClear();
+    const created = (await client.spawnToken(SCENE_ID, ACTOR_ID, 50, 60)) as { _id: string };
+    expect(created._id).toBe(TOKEN_ID);
+    expect(socket.emit).toHaveBeenCalledWith(
+      'modifyDocument',
+      expect.objectContaining({ type: 'Token', action: 'create' }),
+      expect.any(Function),
+    );
+    expect(client.lastCreateVia()).toBe('socket');
+  });
+
+  it('does not retry over the socket when the creator fails', async () => {
+    const { client, socket } = await connectClient();
+    client.setDocumentCreator(async () => {
+      throw new Error('module command timed out');
+    });
+    socket.emit.mockClear();
+    await expect(client.spawnToken(SCENE_ID, ACTOR_ID, 50, 60)).rejects.toThrow(/timed out/);
+    expect(socket.emit).not.toHaveBeenCalledWith(
+      'modifyDocument',
+      expect.anything(),
+      expect.anything(),
+    );
+  });
+
+  it('reports a create the game system declined', async () => {
+    const { client } = await connectClient();
+    client.setDocumentCreator(async () => []);
+    await expect(client.createWorldActor('Nope', 'npc')).rejects.toThrow(
+      /declined to create the Actor/,
+    );
+  });
+});

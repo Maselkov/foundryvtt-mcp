@@ -61,6 +61,8 @@ From version 0.7.0 the module marks an expected refusal (an id that names nothin
 
 From version 0.10.0 the module draws scene thumbnails (`generate_scene_thumbnail`). FoundryVTT makes a thumbnail only in the browser that creates or edits a scene, a step that scenes written over the socket skip. The connector sends the command about 1.5 seconds after a tool changes how a scene looks, once per burst of changes.
 
+From version 0.11.0 the module also creates actors and tokens (`create_documents`). Documents created over the socket never pass through a FoundryVTT client, so the game system's client-side create hooks do not run for them. When the module serves the command, `FoundryClient` sends actor and token creates to it instead (`src/foundry/bridge-document-creator.ts`), puts the created data into its cache, and falls back to the socket only when no such module is connected. A create the module fails is not retried over the socket, because the document may already exist.
+
 ## The optional REST API module
 
 With `FOUNDRY_API_KEY` set, the connector also talks over HTTP to the Foundry Local REST API module, a separate project: see [Configuration](configuration.md#the-optional-rest-api-module).

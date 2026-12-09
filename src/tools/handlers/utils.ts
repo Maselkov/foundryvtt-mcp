@@ -33,6 +33,24 @@ export function withJournalWarnings<T extends { content: Array<{ type: string; t
  * Ends a deletion's response with the client's note when only a re-read
  * confirmed the deletion (see `FoundryClient.deleteScene` and the like).
  */
+/**
+ * A reply line saying how the last actor or token create was made: in the
+ * companion module's GM page (the game system's create hooks ran) or over
+ * the socket (they did not).
+ */
+export function createdViaLine(
+  foundryClient: Partial<Pick<FoundryClient, 'lastCreateVia'>>,
+): string {
+  const via = foundryClient.lastCreateVia?.();
+  if (via === 'client') {
+    return "\n**Created by:** the companion module's GM page (the game system's create hooks ran)";
+  }
+  if (via === 'socket') {
+    return "\n**Created by:** the server socket (the game system's create hooks did not run; companion module 0.11.0 or later runs them)";
+  }
+  return '';
+}
+
 export function deletionNote(note: string | undefined): string {
   return note ? `\n\n⚠️ ${note}` : '';
 }

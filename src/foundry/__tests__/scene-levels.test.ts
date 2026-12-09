@@ -304,6 +304,31 @@ describe('FoundryClient scene levels', () => {
       ]);
     });
 
+    it('locks rotation and sets facing on placed tokens and the prototype token', async () => {
+      const { client, socket } = await connectClient();
+      tieToken(client);
+      await client.updateTokens(SCENE_ID, [TOKEN_ID], { lockRotation: true, rotation: -90 });
+      expect(lastRequest(socket)).toMatchObject({
+        type: 'Token',
+        operation: { updates: [{ _id: TOKEN_ID, lockRotation: true, rotation: 270 }] },
+      });
+      await client.updatePrototypeToken(ACTOR_ID, { lockRotation: false, rotation: 450 });
+      expect(modifyRequests(socket).at(-1)).toMatchObject({
+        type: 'Actor',
+        operation: {
+          updates: [
+            { _id: ACTOR_ID, 'prototypeToken.lockRotation': false, 'prototypeToken.rotation': 90 },
+          ],
+        },
+      });
+      await expect(
+        client.updateTokens(SCENE_ID, [TOKEN_ID], { lockRotation: 'yes' as never }),
+      ).rejects.toThrow(/lockRotation must be true or false/);
+      await expect(
+        client.updateTokens(SCENE_ID, [TOKEN_ID], { rotation: Number.NaN }),
+      ).rejects.toThrow(/rotation must be a number/);
+    });
+
     it('refuses bad values and unknown tokens before sending anything', async () => {
       const { client, socket } = await connectClient();
       await expect(client.updateTokens(SCENE_ID, [TOKEN_ID], { width: 0 })).rejects.toThrow(

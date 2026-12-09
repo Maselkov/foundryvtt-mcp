@@ -456,6 +456,10 @@ export interface TokenAppearanceInput {
   sightEnabled?: boolean;
   /** Vision range in the scene's distance units. */
   sightRange?: number;
+  /** Keep the token image from turning with the token's facing. */
+  lockRotation?: boolean;
+  /** Facing in degrees, clockwise from the image's own orientation. */
+  rotation?: number;
 }
 
 const TOKEN_APPEARANCE_KEYS = [
@@ -469,6 +473,8 @@ const TOKEN_APPEARANCE_KEYS = [
   'disposition',
   'sightEnabled',
   'sightRange',
+  'lockRotation',
+  'rotation',
 ] as const;
 
 /** Largest token side, in grid spaces, the tools accept. */
@@ -555,6 +561,19 @@ export function tokenAppearanceData(
     if (input.sightEnabled === undefined && input.sightRange > 0) {
       out['sight.enabled'] = true;
     }
+  }
+  if (input.lockRotation !== undefined) {
+    if (typeof input.lockRotation !== 'boolean') {
+      throw new Error('lockRotation must be true or false');
+    }
+    out.lockRotation = input.lockRotation;
+  }
+  if (input.rotation !== undefined) {
+    if (typeof input.rotation !== 'number' || !Number.isFinite(input.rotation)) {
+      throw new Error('rotation must be a number of degrees');
+    }
+    // FoundryVTT stores an angle in [0, 360).
+    out.rotation = ((input.rotation % 360) + 360) % 360;
   }
   return out;
 }
@@ -1314,6 +1333,22 @@ function describeAckRequest(payload: unknown): { action?: string; type?: string;
   };
 }
 
+/**
+ * Creates documents in a FoundryVTT client (the companion module's GM page)
+ * instead of over the server socket, so the game system's client-side
+ * create hooks run. Resolves to the created documents' source data, or to
+ * `null` when it cannot right now (no module connected, or one too old):
+ * the caller then creates over the socket.
+ */
+export type DocumentCreator = (
+  documentName: 'Actor' | 'Token',
+  data: Array<Record<string, unknown>>,
+  parentUuid?: string,
+) => Promise<Array<Record<string, unknown>> | null>;
+
+/** Who made the last actor or token: a FoundryVTT client, or the server socket. */
+export type CreatedVia = 'client' | 'socket';
+
 export class FoundryClient {
   private http: AxiosInstance;
   private socket: Socket | null = null;
@@ -1335,6 +1370,10 @@ export class FoundryClient {
   /** The transport reconnected; FoundryVTT's `session` answer is pending. */
   private awaitingSession = false;
   private worldData: WorldData | null = null;
+  /** See {@link setDocumentCreator}. */
+  private documentCreator: DocumentCreator | null = null;
+  /** How the last {@link createInClient} call created its documents. */
+  private lastCreatedVia: CreatedVia | null = null;
   /** Set when the socket drops with a cache still loaded (laurigates/foundryvtt-mcp#217). */
   private worldDataStale = false;
   /** Since when, and why, the cache is stale ({@link markWorldDataStale}); `null` when fresh. */
@@ -3157,7 +3196,7 @@ export class FoundryClient {
     if (flags) {
       data.flags = flags;
     }
-    const result = await this.modifyDocument('Actor', 'create', { data: [data] });
+    const result = await this.createInClient('Actor', [data]);
     return result[0] as WorldActor;
   }
 
@@ -3280,7 +3319,7 @@ export class FoundryClient {
       throw new Error('Compendium document has no usable type');
     }
 
-    const result = await this.modifyDocument('Actor', 'create', { data: [cleaned] });
+    const result = await this.createInClient('Actor', [cleaned]);
     return result[0] as WorldActor;
   }
 
@@ -3543,6 +3582,55 @@ export class FoundryClient {
     };
     this.changeCache((worldData) => applyDocumentBroadcast(worldData, ownWrite));
     return result;
+  }
+
+  /**
+   * Routes actor and token creation through a FoundryVTT client (see
+   * {@link DocumentCreator}); `null` restores socket-only creation.
+   */
+  setDocumentCreator(creator: DocumentCreator | null): void {
+    this.documentCreator = creator;
+  }
+
+  /** How the most recent actor or token create went, for tool replies. */
+  lastCreateVia(): CreatedVia | null {
+    return this.lastCreatedVia;
+  }
+
+  /**
+   * Creates Actors or Tokens through the document creator when it can, so
+   * the game system's `_preCreate`/`_onCreate` hooks run, else over the
+   * socket. A creator that fails is not retried over the socket: the
+   * documents may exist already. The created data goes into the cache the
+   * same way a socket create's answer does.
+   */
+  private async createInClient(
+    documentName: 'Actor' | 'Token',
+    data: Array<Record<string, unknown>>,
+    parentUuid?: string,
+  ): Promise<unknown[]> {
+    const created = this.documentCreator
+      ? await this.documentCreator(documentName, data, parentUuid)
+      : null;
+    if (created === null) {
+      this.lastCreatedVia = 'socket';
+      return this.modifyDocument(documentName, 'create', {
+        data,
+        ...(parentUuid ? { parentUuid } : {}),
+      });
+    }
+    if (created.length === 0) {
+      throw new Error(`The game system declined to create the ${documentName}`);
+    }
+    this.lastCreatedVia = 'client';
+    const write: DocumentBroadcast = {
+      type: documentName,
+      action: 'create',
+      result: created,
+      ...(parentUuid ? { parentUuid } : {}),
+    };
+    this.changeCache((worldData) => applyDocumentBroadcast(worldData, write));
+    return created;
   }
 
   /**
@@ -5105,10 +5193,7 @@ export class FoundryClient {
     if (options.level !== undefined) {
       Object.assign(tokenData, this.tokenLevelData(sceneId, options.level));
     }
-    const result = await this.modifyDocument('Token', 'create', {
-      data: [tokenData],
-      parentUuid: `Scene.${sceneId}`,
-    });
+    const result = await this.createInClient('Token', [tokenData], `Scene.${sceneId}`);
     return result[0];
   }
 
@@ -5140,7 +5225,7 @@ export class FoundryClient {
       const fields = tokenAppearanceData(input, token);
       if (Object.keys(fields).length === 0) {
         throw new Error(
-          'Nothing to change: give width, height, image, scale, name, displayName, displayBars, disposition, sightEnabled or sightRange',
+          'Nothing to change: give width, height, image, scale, name, displayName, displayBars, disposition, sightEnabled, sightRange, lockRotation or rotation',
         );
       }
       return { _id: tokenId, ...fields };
@@ -5188,7 +5273,7 @@ export class FoundryClient {
     }
     if (Object.keys(protoFields).length === 0) {
       throw new Error(
-        'Nothing to change: give width, height, image, scale, name, displayName, displayBars, disposition, sightEnabled, sightRange or actorLink',
+        'Nothing to change: give width, height, image, scale, name, displayName, displayBars, disposition, sightEnabled, sightRange, lockRotation, rotation or actorLink',
       );
     }
     if (input.updateTokens !== undefined && typeof input.updateTokens !== 'boolean') {

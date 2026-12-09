@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+Recommended companion module: **0.11.0** (`bridge-v0.11.0`).
+
+### Changed
+
+- Actors and tokens are created in the companion module's GM page when module 0.11.0 or later is connected, so the game system's client-side create hooks (`_preCreate`, `_onCreate`) run, as they do for a user creating them in FoundryVTT. This covers `create_world_actor`, `create_full_actor`, `import_compendium_actor` and `spawn_token`. A system that sets up new actors' prototype tokens, or sizes tokens from the actor, now does so for the connector too. Without the module, or with an older one, they are created over the socket as before. The reply says which path created the document. Items that `create_full_actor` and `import_compendium_actor` add one at a time are still created over the socket.
+- Companion module 0.11.0: `create_documents` creates Actor and Token documents in the GM page.
+
+### Added
+
+- `lockRotation` and `rotation` on `spawn_token`, `update_token` and `update_prototype_token`.
+
 ## 3.2.0 — 2026-12-09
 
 Minor release, no breaking change. Recommended companion module: **0.10.0** (`bridge-v0.10.0`), installed from the manifest URL on `main`. Older modules still work; the tools that need a newer one say so.

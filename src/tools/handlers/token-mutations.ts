@@ -19,7 +19,7 @@ import type { ModuleBridge } from '../../foundry/module-bridge.js';
 import type { WorldEffect } from '../../foundry/types.js';
 import { isRecord } from '../../utils/guards.js';
 import { refusalError } from '../../utils/refusal.js';
-import { withToolError } from './utils.js';
+import { createdViaLine, withToolError } from './utils.js';
 
 /** How apply_status_effect wrote, as its answer says. */
 const STATUS_PATH = {
@@ -465,7 +465,7 @@ export async function handleSpawnToken(
 **Token ID:** ${tokenId}
 **Actor:** ${actorId}
 **Scene:** ${scene?.name ?? sceneId} (${sceneId})
-**Position:** (${x}, ${y})${size}${level !== undefined ? `\n**Level:** ${level}` : ''}`,
+**Position:** (${x}, ${y})${size}${level !== undefined ? `\n**Level:** ${level}` : ''}${createdViaLine(foundryClient)}`,
         },
       ],
     };
@@ -780,6 +780,8 @@ function describeTokenFields(fields: Record<string, unknown>): string {
     'sight.enabled': 'Vision',
     'sight.range': 'Vision range',
     actorLink: 'Linked to actor',
+    lockRotation: 'Rotation locked',
+    rotation: 'Rotation',
   };
   const modes: Record<number, string> = {
     0: 'never',
@@ -805,6 +807,8 @@ function describeTokenFields(fields: Record<string, unknown>): string {
         shown = dispositions[v as number] ?? shown;
       } else if (k === 'texture.scaleX') {
         shown = String(Math.abs(v as number));
+      } else if (k === 'rotation') {
+        shown = `${v}°`;
       } else if (k === 'width' || k === 'height') {
         shown = `${v} grid space${v === 1 ? '' : 's'}`;
       }

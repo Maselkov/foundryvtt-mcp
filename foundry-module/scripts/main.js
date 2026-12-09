@@ -13,6 +13,7 @@ import { setPause } from './commands/set-pause.js';
 import { uploadAsset } from './commands/upload-asset.js';
 import { createCombat } from './commands/create-combat.js';
 import { generateSceneThumbnail } from './commands/scene-thumbnail.js';
+import { createDocuments } from './commands/create-documents.js';
 
 const MODULE_ID = 'foundryvtt-mcp-bridge';
 
@@ -32,6 +33,7 @@ const COMMANDS = {
   upload_asset: (params) => uploadAsset(params),
   create_combat: (params) => createCombat(params),
   generate_scene_thumbnail: (params) => generateSceneThumbnail(params),
+  create_documents: (params) => createDocuments(params),
 };
 
 /** @type {BridgeTransport | null} */

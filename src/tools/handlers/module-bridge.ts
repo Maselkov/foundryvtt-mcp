@@ -10,7 +10,7 @@ import type { FoundryClient } from '../../foundry/client.js';
 import type { ModuleBridge } from '../../foundry/module-bridge.js';
 import { isRecord } from '../../utils/guards.js';
 import { type ActorTargetArgs, resolveActorTarget } from './actor-target.js';
-import { withToolError } from './utils.js';
+import { createdViaLine, withToolError } from './utils.js';
 
 interface CaptureSceneResult {
   sceneId: string;
@@ -553,6 +553,10 @@ export async function handleImportCompendiumActor(
       `**Source:** compendium ${compendiumId} / ${actorId}`,
       `**Items:** ${seededItems}/${rawItems.length}`,
     ];
+    const via = createdViaLine(foundryClient).trim();
+    if (via) {
+      lines.push(via);
+    }
     if (fellBack) {
       lines.push('_The system rejected embedded items on create; items were seeded individually._');
     }

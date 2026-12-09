@@ -85,7 +85,7 @@ Parameters:
 
 ### `create_world_actor`
 
-Create a new top-level Actor document (a permanent NPC or character sheet in the sidebar), optionally seeded with system data and filed under a folder. Use when: a new NPC or creature needs to exist as a persistent document, not just described in text. Do not use when: a quick throwaway description is enough - use generate_npc; or when adding an item to an actor that already exists - use create_actor_item. WRITE: mutates the live world. Requires FOUNDRY_WRITE_ENABLED=true (default false) and an active Socket.IO connection, and is refused otherwise; Foundry additionally enforces GM/owner permission on the document.
+Create a new top-level Actor document (a permanent NPC or character sheet in the sidebar), optionally seeded with system data and filed under a folder. Use when: a new NPC or creature needs to exist as a persistent document, not just described in text. Do not use when: a quick throwaway description is enough - use generate_npc; or when adding an item to an actor that already exists - use create_actor_item. With companion module 0.11.0 or later connected, it is created in the module's GM page, so the game system's own setup for new documents runs (for example default prototype-token settings, or token size from the actor); otherwise over the socket, without it. The reply says which. WRITE: mutates the live world. Requires FOUNDRY_WRITE_ENABLED=true (default false) and an active Socket.IO connection, and is refused otherwise; Foundry additionally enforces GM/owner permission on the document.
 
 Parameters:
 
@@ -97,7 +97,7 @@ Parameters:
 
 ### `create_full_actor`
 
-Create a new top-level Actor document AND seed it with starting items (gear, weapons, features, …) in one call, instead of create_world_actor followed by one create_actor_item per item. Pairs with get_document_schema: call that once per Actor/Item type to learn the real field names for `system`, then build the whole character here in a single call. The actor is always created first - a failure there aborts the whole call. Item creation is best-effort per item, not atomic: a bad item (e.g. a typo'd type) is reported in the response's item-failures list rather than losing the actor or the items that did succeed. Use when: standing up a fully-statted PC or NPC (correct attributes plus starting equipment and features) in one round trip. Do not use when: the actor already exists - use create_actor_item to add items to it; or a bare/generic actor is enough - use create_world_actor. WRITE: mutates the live world. Requires FOUNDRY_WRITE_ENABLED=true (default false) and an active Socket.IO connection, and is refused otherwise; Foundry additionally enforces GM/owner permission on the document.
+Create a new top-level Actor document AND seed it with starting items (gear, weapons, features, …) in one call, instead of create_world_actor followed by one create_actor_item per item. Pairs with get_document_schema: call that once per Actor/Item type to learn the real field names for `system`, then build the whole character here in a single call. The actor is always created first - a failure there aborts the whole call. Item creation is best-effort per item, not atomic: a bad item (e.g. a typo'd type) is reported in the response's item-failures list rather than losing the actor or the items that did succeed. Use when: standing up a fully-statted PC or NPC (correct attributes plus starting equipment and features) in one round trip. Do not use when: the actor already exists - use create_actor_item to add items to it; or a bare/generic actor is enough - use create_world_actor. With companion module 0.11.0 or later connected, it is created in the module's GM page, so the game system's own setup for new documents runs (for example default prototype-token settings, or token size from the actor); otherwise over the socket, without it. The reply says which. WRITE: mutates the live world. Requires FOUNDRY_WRITE_ENABLED=true (default false) and an active Socket.IO connection, and is refused otherwise; Foundry additionally enforces GM/owner permission on the document.
 
 Parameters:
 
@@ -266,7 +266,7 @@ Parameters:
 
 ### `spawn_token`
 
-Place a new token for an existing actor onto a scene at given x/y pixel coordinates, defaulting to the active scene when sceneId is omitted. Base display fields (texture, size, vision) are seeded from the actor's prototypeToken. Use when: a creature, NPC, or reinforcement needs to appear on the map. Do not use when: repositioning a token that is already on the scene - use move_token. WRITE: mutates the live world. Requires FOUNDRY_WRITE_ENABLED=true (default false) and an active Socket.IO connection, and is refused otherwise; Foundry additionally enforces GM/owner permission on the document.
+Place a new token for an existing actor onto a scene at given x/y pixel coordinates, defaulting to the active scene when sceneId is omitted. Base display fields (texture, size, vision) are seeded from the actor's prototypeToken. Use when: a creature, NPC, or reinforcement needs to appear on the map. Do not use when: repositioning a token that is already on the scene - use move_token. With companion module 0.11.0 or later connected, it is created in the module's GM page, so the game system's own setup for new documents runs (for example default prototype-token settings, or token size from the actor); otherwise over the socket, without it. The reply says which. WRITE: mutates the live world. Requires FOUNDRY_WRITE_ENABLED=true (default false) and an active Socket.IO connection, and is refused otherwise; Foundry additionally enforces GM/owner permission on the document.
 
 Parameters:
 
@@ -286,6 +286,8 @@ Parameters:
 - `disposition` (one of `"secret"`, `"hostile"`, `"neutral"`, `"friendly"`, optional) — Token disposition (border colour and targeting)
 - `sightEnabled` (boolean, optional) — Whether the token has vision
 - `sightRange` (number, optional) — Vision range in the scene's distance units (a range above 0 turns vision on)
+- `lockRotation` (boolean, optional) — Keep the image upright whatever the token's facing (true for top-down art drawn facing the viewer)
+- `rotation` (number, optional) — Facing in degrees, clockwise (0 = as drawn); any value, stored in [0, 360)
 
 ### `update_token`
 
@@ -305,6 +307,8 @@ Parameters:
 - `disposition` (one of `"secret"`, `"hostile"`, `"neutral"`, `"friendly"`, optional) — Token disposition (border colour and targeting)
 - `sightEnabled` (boolean, optional) — Whether the token has vision
 - `sightRange` (number, optional) — Vision range in the scene's distance units (a range above 0 turns vision on)
+- `lockRotation` (boolean, optional) — Keep the image upright whatever the token's facing (true for top-down art drawn facing the viewer)
+- `rotation` (number, optional) — Facing in degrees, clockwise (0 = as drawn); any value, stored in [0, 360)
 
 ### `update_prototype_token`
 
@@ -323,6 +327,8 @@ Parameters:
 - `disposition` (one of `"secret"`, `"hostile"`, `"neutral"`, `"friendly"`, optional) — Token disposition (border colour and targeting)
 - `sightEnabled` (boolean, optional) — Whether the token has vision
 - `sightRange` (number, optional) — Vision range in the scene's distance units (a range above 0 turns vision on)
+- `lockRotation` (boolean, optional) — Keep the image upright whatever the token's facing (true for top-down art drawn facing the viewer)
+- `rotation` (number, optional) — Facing in degrees, clockwise (0 = as drawn); any value, stored in [0, 360)
 - `actorLink` (boolean, optional) — Link tokens to the actor (one shared sheet, typical for PCs); false gives each token its own copy (typical for NPCs)
 - `updateTokens` (boolean, optional) — Also apply the change to this actor's tokens already placed (default false)
 
@@ -1436,7 +1442,7 @@ Parameters:
 
 ### `import_compendium_actor`
 
-Import a compendium Actor (with its embedded items and effects) as a new top-level world Actor - the gap spawn_token cannot close alone, since it requires an actor that already exists in the world. Best-effort on embedded items: if the game system rejects embedded documents on create, the actor is recreated without them and each item is seeded individually, reporting per-item failures rather than losing the whole import. Requires the companion Foundry module. Use when: adding a creature or NPC from a compendium to the world before spawning its token. Do not use when: the actor already exists in the world - use spawn_token directly.WRITE: mutates the live world. Requires FOUNDRY_WRITE_ENABLED=true (default false) and an active Socket.IO connection, and is refused otherwise; Foundry additionally enforces GM/owner permission on the document.
+Import a compendium Actor (with its embedded items and effects) as a new top-level world Actor - the gap spawn_token cannot close alone, since it requires an actor that already exists in the world. Best-effort on embedded items: if the game system rejects embedded documents on create, the actor is recreated without them and each item is seeded individually, reporting per-item failures rather than losing the whole import. Requires the companion Foundry module. Use when: adding a creature or NPC from a compendium to the world before spawning its token. Do not use when: the actor already exists in the world - use spawn_token directly.With companion module 0.11.0 or later connected, it is created in the module's GM page, so the game system's own setup for new documents runs (for example default prototype-token settings, or token size from the actor); otherwise over the socket, without it. The reply says which. WRITE: mutates the live world. Requires FOUNDRY_WRITE_ENABLED=true (default false) and an active Socket.IO connection, and is refused otherwise; Foundry additionally enforces GM/owner permission on the document.
 
 Parameters:
 

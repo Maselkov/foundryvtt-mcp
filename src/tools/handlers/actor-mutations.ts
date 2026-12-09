@@ -8,7 +8,7 @@
 
 import { ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js';
 import type { AttributePatch, FoundryClient } from '../../foundry/client.js';
-import { deletionNote, withToolError } from './utils.js';
+import { createdViaLine, deletionNote, withToolError } from './utils.js';
 
 /**
  * Handles actor attribute update requests.
@@ -108,7 +108,7 @@ export async function handleCreateWorldActor(
           text: `🎭 **Actor Created**
 **Name:** ${actor.name}
 **Type:** ${actor.type}
-**ID:** ${actor._id}`,
+**ID:** ${actor._id}${createdViaLine(foundryClient)}`,
         },
       ],
     };
@@ -160,7 +160,7 @@ export async function handleCreateFullActor(
           text: `🎭 **Full Actor Created**
 **Name:** ${actor.name}
 **Type:** ${actor.type}
-**ID:** ${actor._id}
+**ID:** ${actor._id}${createdViaLine(foundryClient)}
 **Items Created (${items.length}):**
 ${itemLines}${errorLines}`,
         },
