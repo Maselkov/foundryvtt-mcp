@@ -172,6 +172,10 @@ export const HEADLESS_BROWSER_ARGS: readonly string[] = [
     'PrivateNetworkAccessRespectPreflightResults',
     'BraveLocalhostAccessPermission',
   ].join(',')}`,
+  // Audio: see AUDIO_UNLOCK_INIT_SCRIPT. The page may start audio without a
+  // click, and never plays it out loud.
+  '--autoplay-policy=no-user-gesture-required',
+  '--mute-audio',
 ];
 
 /**
@@ -203,6 +207,26 @@ const LOW_POWER_INIT_SCRIPT = `(() => {
     const settings = ${JSON.stringify(HEADLESS_CLIENT_SETTINGS)};
     for (const [key, value] of Object.entries(settings)) localStorage.setItem(key, value);
   } catch {}
+})();`;
+
+/**
+ * Unlocks FoundryVTT's audio once the game is ready. FoundryVTT keeps audio
+ * locked until the user first clicks or presses a key, and nobody ever does
+ * on this page. Sound preloads then never finish. That matters to every
+ * player, because Sequencer's `preloadForClients`, which Lancer Weapon FX
+ * and other effect modules await before each effect, waits for every
+ * connected user to finish preloading. One locked page holds back every
+ * effect in the world. A synthetic pointerup is enough for FoundryVTT's
+ * first-gesture listener; `--autoplay-policy` lets the audio start without
+ * a real one.
+ */
+export const AUDIO_UNLOCK_INIT_SCRIPT = `(() => {
+  const started = Date.now();
+  const timer = setInterval(() => {
+    const audio = globalThis.game?.ready ? globalThis.game.audio : null;
+    if (audio || Date.now() - started > 600000) clearInterval(timer);
+    if (audio?.locked) document.dispatchEvent(new PointerEvent('pointerup'));
+  }, 500);
 })();`;
 
 /**
@@ -473,6 +497,7 @@ export class HeadlessGmSession {
       this.page = await this.browser.newPage({ viewport: HEADLESS_VIEWPORT });
     }
     await this.page.addInitScript({ content: LOW_POWER_INIT_SCRIPT });
+    await this.page.addInitScript({ content: AUDIO_UNLOCK_INIT_SCRIPT });
     // The companion module reports bridge failures only in the browser console.
     this.page.on('console', (message) => {
       void this.logBridgeConsole(message);

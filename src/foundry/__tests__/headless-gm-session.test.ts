@@ -6,6 +6,7 @@ import type { Mock } from 'vitest';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { logger } from '../../utils/logger.js';
 import {
+  AUDIO_UNLOCK_INIT_SCRIPT,
   bridgeConsoleText,
   bridgePageErrorText,
   CANVAS_IDLE_MS,
@@ -849,6 +850,67 @@ describe('HeadlessGmSession', () => {
         page.goto.mock.invocationCallOrder[0] ?? Number.POSITIVE_INFINITY,
       );
       await session.stop();
+    });
+  });
+
+  describe('audio unlock', () => {
+    it('launches muted, with audio allowed to start without a click', () => {
+      expect(HEADLESS_BROWSER_ARGS).toContain('--autoplay-policy=no-user-gesture-required');
+      expect(HEADLESS_BROWSER_ARGS).toContain('--mute-audio');
+    });
+
+    it('is added to the page before the first navigation', async () => {
+      const page = fakePage({
+        url: 'http://localhost:30000/join',
+        evaluateResult: true,
+        succeedOnClick: true,
+      });
+      launchMock.mockResolvedValue(fakeBrowser(page));
+      const session = new HeadlessGmSession({
+        foundryUrl: 'http://localhost:30000',
+        username: 'mcp-api',
+        password: 'mcp',
+      });
+      await session.start();
+      const i = page.addInitScript.mock.calls.findIndex(
+        (args: unknown[]) =>
+          (args[0] as { content?: string })?.content === AUDIO_UNLOCK_INIT_SCRIPT,
+      );
+      expect(i).toBeGreaterThanOrEqual(0);
+      expect(page.addInitScript.mock.invocationCallOrder[i]).toBeLessThan(
+        page.goto.mock.invocationCallOrder[0] ?? Number.POSITIVE_INFINITY,
+      );
+      await session.stop();
+    });
+
+    it('sends one gesture once the game is ready and its audio locked, then stops', () => {
+      vi.useFakeTimers();
+      const g = globalThis as { game?: unknown; document?: unknown; PointerEvent?: unknown };
+      const saved = { game: g.game, document: g.document, PointerEvent: g.PointerEvent };
+      try {
+        const events: string[] = [];
+        const audio = { locked: true };
+        g.PointerEvent = class {
+          constructor(readonly type: string) {}
+        };
+        g.document = {
+          dispatchEvent: (e: { type: string }) => {
+            events.push(e.type);
+            audio.locked = false;
+          },
+        };
+        g.game = { ready: false, audio };
+        new Function(AUDIO_UNLOCK_INIT_SCRIPT)();
+        vi.advanceTimersByTime(2000);
+        expect(events).toEqual([]);
+        (g.game as { ready: boolean }).ready = true;
+        vi.advanceTimersByTime(5000);
+        expect(events).toEqual(['pointerup']);
+        expect(vi.getTimerCount()).toBe(0);
+      } finally {
+        Object.assign(g, saved);
+        vi.useRealTimers();
+      }
     });
   });
 });

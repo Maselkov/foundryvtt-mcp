@@ -1,11 +1,26 @@
 # Changelog
 
-## Unreleased
+## 3.2.0 — 2026-12-09
+
+Minor release, no breaking change. Recommended companion module: **0.10.0** (`bridge-v0.10.0`), installed from the manifest URL on `main`. Older modules still work; the tools that need a newer one say so.
 
 ### Added
 
+- FoundryVTT v14 scene levels: `list_levels`, `create_level`, `update_level` and `delete_level`; a `levels` option on `create_scene` for multi-floor scenes; a `level` option on `spawn_token`, `move_token` and `move_tokens`, where pathfinding only counts walls on the token's own level; and a `levels` option on walls, regions, drawings, tiles, lights, sounds and notes. Listings and `get_scene_info` show each document's level on scenes with more than one.
+- `create_walls` places many walls in one request: segments, outlines of cell blocks, and vertex paths, each with its own type and levels. Every entry is checked before anything is sent.
+- Door styles: `create_wall` and `create_walls` take a door image, opening animation and sound for door and secret door walls, and the new `set_door_style` restyles existing doors. `list_walls` shows them.
+- `capture_scene` takes `sceneId` and `level` (companion module 0.8.0+), and frames an `area` of cells or a `center` and `zoom` (module 0.9.0+). With neither it fits the whole scene. The reply lists the cells in frame.
+- `update_scene` renames a scene and sets its navigation listing and folder.
+- `resize_scene` adds or crops grid spaces on each side, moving walls, tokens, tiles and the scene's other contents with the map.
+- `update_token` and `update_prototype_token`, and size and appearance options on `spawn_token` (width, height, image, scale, name, name and bar display, disposition, sight).
 - Scene thumbnails. FoundryVTT draws a scene's thumbnail only in the browser that creates or edits it, so scenes made by the connector showed blank in the Scenes sidebar. With companion module 0.10.0 or later connected, the connector has the module redraw the thumbnail about 1.5 s after `create_scene`, `resize_scene`, `create_tile`, `delete_tile`, `create_level`, `update_level` or `delete_level` changes a scene. Several changes in a row cause one redraw, and a failed redraw is only logged. The new `generate_scene_thumbnail` tool redraws one on demand, for scenes made earlier.
 - Companion module 0.10.0: `generate_scene_thumbnail`. It draws the initial level's background and visible tiles, as FoundryVTT's own Generate Thumbnail does. That includes scenes built only from tiles, which FoundryVTT's menu leaves out.
+
+### Fixed
+
+- Logging in to FoundryVTT 14.371: the connector kept the session cookie from before joining, which 14.371 replaces on join. Its Socket.IO connection was anonymous, and startup looped on "FoundryVTT did not send the world data in time".
+- The headless GM page no longer keeps about ten CPU cores busy: its canvas stops rendering 60 s after the last tool call and starts again before the next, and the page runs at 10 FPS in performance mode Low.
+- Effects from Lancer Weapon FX, and other modules that use Sequencer, no longer stop for every player while the headless GM session is logged in. FoundryVTT keeps a page's audio locked until someone clicks it, and nobody clicks the headless page. Its sound preloads never finished, and Sequencer waits for every connected user to preload before it plays an effect. The headless browser now unlocks its audio once the game is ready, and runs muted.
 
 ## 3.1.0 — 2026-11-21
 
